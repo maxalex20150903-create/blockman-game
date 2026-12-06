@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>方塊人 3D 槍戰｜五境對決</title>
+<style>
+:root{color-scheme:dark;--mint:#abffdb;--teal:#62f0be;--amber:#ffc578;--ink:#081219;--panel:#101e26;--line:#edf9ff25;--muted:#b5c9cf}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;overflow:hidden;background:#14262c;color:#f4fbfa;font:15px/1.5 "Microsoft JhengHei",system-ui,sans-serif;user-select:none}
+button{-webkit-tap-highlight-color:transparent;font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
+button:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
+canvas{display:block;width:100vw;height:100dvh;touch-action:none}
+#hud{position:fixed;inset:0;pointer-events:none;z-index:5}
+#match-bar{position:absolute;top:max(14px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:13px;white-space:nowrap;background:#0a171eea;border:1px solid var(--line);border-radius:9px;padding:7px 13px;text-align:center;font-variant-numeric:tabular-nums}
+#clock{min-width:67px;font-weight:800;font-size:20px;line-height:1.1}
+#round-label{display:block;color:var(--muted);font-size:10px;letter-spacing:.08em}
+#duel-balance,#survival-balance{display:contents}
+#player-wins,#bot-wins{display:inline-block;font-size:22px;font-weight:900;min-width:19px}
+#player-wins{color:var(--mint)}
+#bot-wins{color:var(--amber)}
+.team{display:flex;gap:5px;align-items:center;font-size:11px;color:var(--muted)}
+#wave,#score{color:var(--teal);font-weight:800}
+#vitals,#loadout{position:absolute;bottom:max(22px,env(safe-area-inset-bottom));background:#0b181eef;border:1px solid var(--line);border-radius:9px;padding:8px 12px;font-variant-numeric:tabular-nums}
+#vitals{left:max(18px,env(safe-area-inset-left));width:151px}
+#loadout{right:max(18px,env(safe-area-inset-right));min-width:190px}
+.stat-row{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-size:12px}
+#hp,#ammo{font-size:18px;font-weight:900;color:#f5faf9}
+.track{height:4px;border-radius:3px;background:#efffff24;overflow:hidden;margin-top:5px}
+.track b{display:block;height:100%;background:var(--teal);transform-origin:left}
+#top-controls{margin-top:7px;display:flex;gap:4px;pointer-events:auto}
+.ui-pill,#pause-btn,#sound-btn{background:#16252d;border:1px solid #c9f2ee30;border-radius:5px;padding:4px 7px;color:#d0e2e2;font-size:12px}
+.ui-pill.active{background:#a2ffdc;color:#0b221c;border-color:#a2ffdc;font-weight:800}
+#pause-btn,#sound-btn{position:absolute;top:max(15px,env(safe-area-inset-top));pointer-events:auto;padding:6px 9px}
+#pause-btn{right:max(14px,env(safe-area-inset-right))}
+#sound-btn{left:max(14px,env(safe-area-inset-left))}
+#crosshair,#hit-marker,#sniper-scope,#damage-flash{position:fixed;inset:0;pointer-events:none}
+#crosshair{z-index:4;inset:auto;top:50%;left:50%;width:32px;height:32px;transform:translate(-50%,-50%) scale(var(--spread,1));color:#f1fffa;filter:drop-shadow(0 0 2px #061014)}
+#crosshair i{position:absolute;left:50%;top:50%;width:2px;height:6px;background:currentColor;transform:translate(-50%,-50%) rotate(calc(var(--arm)*90deg)) translateY(-10px)}
+#crosshair::after{content:"";position:absolute;inset:15px;background:currentColor}
+#sniper-scope{z-index:3;background:radial-gradient(circle closest-side,transparent 75%,#070d12 79%);display:none}
+#sniper-scope::before,#sniper-scope::after{content:"";position:absolute;top:50%;left:50%;width:min(75vh,90vw);height:1px;background:#c6ffdf90;transform:translate(-50%,-50%)}
+#sniper-scope::after{transform:translate(-50%,-50%) rotate(90deg)}
+#hit-marker{z-index:6;inset:auto;left:50%;top:50%;width:35px;height:35px;transform:translate(-50%,-50%) rotate(45deg);opacity:0;color:white;filter:drop-shadow(0 0 2px #091215)}
+#hit-marker i{position:absolute;left:50%;top:50%;width:2px;height:8px;background:currentColor;transform:translate(-50%,-50%) rotate(calc(var(--arm)*90deg)) translateY(-12px)}
+#damage-flash{z-index:2;background:radial-gradient(ellipse,transparent 35%,#ff6847a3);opacity:0}
+#toast,#round-message{position:absolute;left:50%;transform:translateX(-50%);text-align:center}
+#toast{top:calc(max(14px, env(safe-area-inset-top)) + 76px);background:#0a171eea;border:1px solid var(--line);border-radius:6px;padding:5px 11px;font-size:13px;opacity:0;white-space:nowrap;transition:opacity .15s}
+#round-message{top:36%;width:100%;text-shadow:0 3px 12px #071216;line-height:1.1}
+#round-message strong{display:block;font-size:clamp(32px,7vw,86px);letter-spacing:.04em;color:var(--mint)}
+#round-message span{display:block;font-weight:750;margin-top:7px;color:#fff}
+#mobile-controls{position:fixed;inset:0;z-index:4;pointer-events:none}
+#look-zone,#joystick-zone,.action-btn{position:absolute;pointer-events:auto;touch-action:none}
+#look-zone{inset:0 0 0 40%}
+#joystick-zone{left:max(24px,env(safe-area-inset-left));bottom:max(34px,env(safe-area-inset-bottom));width:112px;height:112px;border-radius:50%;background:#081a2260;border:1px solid #e5ffff70}
+#joystick-knob{position:absolute;left:50%;top:50%;width:43px;height:43px;border-radius:50%;transform:translate(-50%,-50%);background:#a8f0d3ae;border:1px solid #eafff8;pointer-events:none}
+.action-btn{border:1px solid #eefff990;border-radius:50%;background:#0a212ad1;color:white;display:grid;place-items:center;font-size:12px;font-weight:800;padding:0}
+.action-btn:active{background:#357460}
+#btn-shoot{right:20px;bottom:40px;width:69px;height:69px;background:#157453ed}
+#btn-jump{right:23px;bottom:119px;width:48px;height:48px}
+#btn-reload{right:101px;bottom:98px;width:46px;height:46px}
+#btn-scope{right:104px;bottom:42px;width:46px;height:46px}
+#btn-dash{right:80px;bottom:154px;width:47px;height:47px}
+.is-touch #vitals,.is-touch #loadout{top:70px;bottom:auto}
+.is-touch #vitals{width:107px;left:10px}
+.is-touch #loadout{min-width:0;right:10px}
+.is-touch #top-controls .ui-pill{min-height:33px}
+.is-touch #toast{top:188px}
+#blocker{position:fixed;inset:0;z-index:10;display:grid;align-items:center;overflow:auto;overscroll-behavior:contain;padding:clamp(20px,6.4vw,112px);background:linear-gradient(90deg,#07151a 4%,#07151aed 27%,#07151a70 65%,#07151a29),linear-gradient(0deg,#0b171bd4,transparent 50%)}
+.menu{width:min(570px,100%);margin:auto 0}
+.menu header{border-left:4px solid var(--teal);padding-left:20px;margin-bottom:26px}
+.menu small{display:block;color:var(--mint);font-size:12px;font-weight:850;letter-spacing:.16em}
+h1{font-size:clamp(36px,7.4vw,94px);line-height:.99;letter-spacing:-.075em;margin:7px 0 13px;font-weight:950}
+#menu-title span{display:block;color:var(--mint)}
+#menu-description{margin:0;color:#d5e7e8;max-width:37ch}
+.mode-buttons{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+.mode{display:grid;text-align:left;background:#13252df0;border:1px solid #afebe24e;border-radius:8px;padding:10px 13px;min-height:64px}
+.mode strong{font-size:17px}
+.mode span{color:#c0d3d5;font-size:12px}
+.mode[aria-pressed="true"]{background:#213d37;border-color:var(--teal);box-shadow:inset 3px 0 var(--teal)}
+#start-btn{display:block;width:100%;padding:11px 15px;border:0;border-radius:8px;background:var(--mint);color:#0a231b;font-weight:950;font-size:19px}
+#start-btn:hover{background:#d0ffec}
+#menu-btn{width:100%;border:1px solid var(--line);border-radius:7px;background:#14242cf2;padding:8px;margin-top:8px}
+#control-guide,#personal-record{color:#c2d3d6;font-size:12px;margin:10px 0 0}
+#personal-record{color:var(--mint)}
+@media (max-width:630px){#blocker{padding:25px 17px;background:linear-gradient(90deg,#07151af2,#07151a80),linear-gradient(0deg,#0b171bc9,transparent)}.menu header{padding-left:12px;margin-bottom:17px}#match-bar{gap:7px;padding:5px 8px}.team{font-size:10px}#clock{font-size:17px;min-width:58px}#player-wins,#bot-wins{font-size:18px}#toast{font-size:11px}}
+@media (max-height:480px){#blocker{padding-top:13px;padding-bottom:13px}.menu header{margin-bottom:11px}h1{font-size:43px;margin:3px 0 6px}#menu-title span{display:inline}#personal-record,#control-guide{margin-top:5px}.mode{min-height:46px;padding:4px 10px}#start-btn{padding:6px}.is-touch #vitals,.is-touch #loadout{top:57px}.is-touch #toast{top:110px}#joystick-zone{width:91px;height:91px;bottom:16px}#btn-shoot{bottom:18px}#btn-scope{bottom:20px}#btn-reload{bottom:74px}#btn-jump{bottom:95px}#btn-dash{bottom:132px}}
+
+.menu{width:min(650px,100%)}
+.menu header{margin-bottom:17px}
+.mode-buttons{grid-template-columns:repeat(3,minmax(0,1fr))}
+.mode{min-width:0}
+.mode strong{font-size:16px}
+#options{margin-bottom:12px}
+.option-heading{display:block;font-size:12px;color:#cff1e9;font-weight:800;margin-bottom:4px}
+.options-row{display:grid;grid-template-columns:repeat(5,1fr);gap:5px}
+#map-options{grid-template-columns:repeat(3,1fr)}
+.option{min-height:35px;border:1px solid #bfebe343;background:#17303aef;border-radius:6px;padding:3px 6px;font-weight:800;font-size:13px}
+.option[aria-pressed=true]{border-color:#abffdb;background:#c0ffea;color:#102920}
+.option-help{min-height:18px;font-size:12px;color:#cadfe1;margin:3px 0 0}
+#configure-btn{margin-top:7px;width:100%;border:1px solid #beede954;border-radius:6px;padding:6px;background:#11242ddd;font-weight:800}
+#briefing{position:fixed;inset:0;z-index:12;display:grid;align-items:center;overflow:auto;background:#07151be8;padding:clamp(11px,4vw,38px)}
+.brief-card{width:min(690px,100%);margin:auto;background:#11242cf7;border:1px solid #a7ebe14d;border-radius:16px;padding:clamp(13px,3vw,24px);box-shadow:0 25px 70px #02080dd9}
+.brief-heading{display:flex;justify-content:space-between;align-items:center;gap:14px}
+.brief-heading h2{font-size:clamp(21px,5vw,34px);margin:0;line-height:1.08}
+.brief-heading p{font-size:12px;margin:4px 0 0;color:#c1d7db}
+#brief-clock{font-size:28px;font-weight:900;color:var(--mint);font-variant-numeric:tabular-nums;white-space:nowrap}
+.brief-progress{height:4px;background:#e1fff431;border-radius:4px;margin-top:10px}
+.brief-progress i{height:100%;background:#a8ffdb;display:block;transform-origin:left}
+#kit-options{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:11px 0}
+#slot-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.slot-card{background:#192e36;border:1px solid #ddf8fa22;padding:8px;border-radius:8px;min-width:0}
+.slot-card label{display:block;color:#b7eedf;font-weight:800;font-size:12px;margin-bottom:3px}
+.slot-card select{display:block;width:100%;min-width:0;min-height:30px;padding:3px;color:#f5fffc;font:inherit;font-size:13px;background:#0e2028;border:1px solid #b5e9e44d;border-radius:5px}
+.slot-card select+select{margin-top:4px;font-size:12px}
+.slot-card p{font-size:11px;color:#d4e0de;margin:4px 0 0;min-height:28px}
+.brief-buttons{display:grid;grid-template-columns:1fr 2fr;gap:8px;margin-top:12px}
+.brief-buttons button{min-height:39px;border:1px solid #b5eee15e;background:#1d343b;border-radius:7px;font-weight:800}
+#brief-confirm{color:#102821;background:#abffdb}
+#target-hud{position:absolute;left:50%;top:59%;transform:translateX(-50%);width:136px;min-height:32px;background:#102028e7;border:1px solid #f7ffff46;border-radius:5px;padding:2px 6px}
+#target-hud .stat-row{font-size:10px;color:#effaf6}
+#target-hud .track{margin-top:2px}
+#target-hud b{color:#ffc27a;white-space:nowrap}
+#target-hud .track b{background:#ffb06f}
+#map-label{color:#cce4df;text-align:center;font-size:11px}
+#map-label{max-width:100px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#threat-status{position:absolute;left:50%;bottom:23%;transform:translateX(-50%);text-align:center;background:#362743ef;border:1px solid #dba8eb90;border-radius:5px;padding:3px 7px;font-size:12px;color:#f7def9;white-space:nowrap}
+#shield-status{margin-top:3px;color:#a5ddff;font-size:11px}
+#top-controls .ui-pill{white-space:nowrap}
+@media(max-width:630px){.mode-buttons{gap:5px}.mode{padding:6px}.mode strong{font-size:13px}.mode span{font-size:10px}.menu header{margin-bottom:12px}.slot-card p{min-height:24px}.is-touch #loadout{padding:6px}.is-touch #top-controls{gap:3px}.is-touch #top-controls .ui-pill{padding:3px 4px}}
+@media(max-height:460px){#briefing{align-items:start}.brief-card{margin:auto}.slot-card p{min-height:0;margin:3px 0}.brief-heading h2{font-size:21px}#kit-options{margin:6px 0}.brief-buttons{margin-top:7px}.slot-card{padding:5px}#map-label{display:none}}
+</style>
+<meta name="theme-color" content="#14252f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<link rel="icon" href="./icon-192.png">
+<link rel="stylesheet" href="./online.css">
+</head>
+<body>
+<canvas id="game" aria-label="方塊人 3D 槍戰場景"></canvas>
+<div id="damage-flash"></div>
+<div id="sniper-scope"></div>
+<div id="crosshair" hidden aria-hidden="true"><i style="--arm:0"></i><i style="--arm:1"></i><i style="--arm:2"></i><i style="--arm:3"></i></div>
+<div id="hit-marker" aria-hidden="true"><i style="--arm:0"></i><i style="--arm:1"></i><i style="--arm:2"></i><i style="--arm:3"></i></div>
+<div id="hud" hidden>
+  <div id="match-bar">
+    <div id="duel-balance" class="team">你 <b id="player-wins">0</b></div>
+    <div id="survival-balance" class="team" hidden>分數 <b id="score">0</b></div>
+    <div><div id="clock">0:45</div><small id="round-label">第 1 回合</small><div id="map-label"></div></div>
+    <div id="duel-rival" class="team"><b id="bot-wins">0</b><span id="duel-opponent-name">電腦</span></div>
+    <div id="survival-wave" class="team" hidden>波次 <b id="wave">1</b></div>
+  </div>
+  <button id="sound-btn" type="button" aria-pressed="false">音效開</button>
+  <button id="pause-btn" type="button">暫停</button>
+  <div id="vitals">
+    <div class="stat-row">生命 <b id="hp">100</b></div><div class="track"><b id="hp-bar"></b></div>
+    <div class="stat-row" style="margin-top:3px">衝刺 <span id="dash-state">就緒</span></div><div class="track"><b id="dash-bar"></b></div><div id="shield-status" hidden></div>
+  </div>
+  <div id="loadout">
+    <div class="stat-row"><span id="weapon-name">突擊步槍</span><b id="ammo">24 / 96</b></div>
+    <div class="track" id="reload-track" hidden><b id="reload-bar"></b></div>
+    <div id="top-controls" aria-label="切換武器">
+      <button id="w-0" class="ui-pill active" type="button" aria-pressed="true">1 步槍</button>
+      <button id="w-1" class="ui-pill" type="button" aria-pressed="false">2 散彈</button>
+      <button id="w-2" class="ui-pill" type="button" aria-pressed="false">3 狙擊</button>
+      <button id="w-3" class="ui-pill" type="button" aria-pressed="false" hidden>4 道具</button>
+    </div>
+    <button id="auto-fire-btn" class="ui-pill" type="button" hidden style="margin-top:5px;pointer-events:auto" aria-pressed="false">自動開火關</button>
+  </div>
+  <div id="toast"></div>
+  <div id="spawn-protection" hidden>出生保護</div>
+  <div id="threat-status" hidden>狙擊手正在瞄準</div>
+  <div id="target-hud" hidden><div class="stat-row"><span id="target-name"></span><b id="target-hp"></b></div><div class="track"><b id="target-bar"></b></div></div>
+  <div id="round-message" hidden><strong></strong><span></span></div>
+</div>
+<div id="mobile-controls" hidden>
+  <div id="look-zone"></div>
+  <div id="joystick-zone"><div id="joystick-knob"></div></div>
+  <button id="btn-scope" class="action-btn" type="button">瞄準</button>
+  <button id="btn-jump" class="action-btn" type="button">跳躍</button>
+  <button id="btn-reload" class="action-btn" type="button">換彈</button>
+  <button id="btn-shoot" class="action-btn" type="button">射擊</button>
+  <button id="btn-dash" class="action-btn" type="button">衝刺</button>
+</div>
+<div id="blocker">
+  <main class="menu">
+    <details id="release-notes" class="release-notes">
+      <summary><span>更新日誌</span><span class="release-summary">首頁與電腦 PK 更新</span></summary>
+      <ol>
+        <li><time datetime="2026-12-06">12/06</time><strong>首頁與電腦 PK 更新</strong><p>首頁加入更新日誌。電腦會貼牆切角、探頭射擊、側衝和換邊。修正門角卡住的情況，牆面會阻擋移動和子彈。</p></li>
+        <li><time datetime="2026-12-06">12/06</time><strong>五境對決</strong><p>新增五張 PK 地圖、出生保護和 10 秒配裝。可建立帳號，也可用遊客身分遊玩。</p></li>
+        <li><time datetime="2026-12-06">12/06</time><strong>手機連線版</strong><p>加入好友邀請、快速配對和手機主畫面安裝。</p></li>
+      </ol>
+    </details>
+    <header>
+      <small id="menu-kicker">方塊人 3D 槍戰</small>
+      <h1 id="menu-title">峽谷<span>競技場</span></h1>
+      <p id="menu-description">在掩體之間找角度，和電腦對手一回合一回合拚勝負。</p>
+    </header>
+    <div class="mode-buttons" id="mode-buttons" aria-label="遊戲模式">
+      <button id="mode-duel" class="mode" type="button" aria-pressed="true"><strong>進階 PK</strong><span>電腦對手 · 五種難度</span></button>
+      <button id="mode-survival" class="mode" type="button" aria-pressed="false"><strong>PvE 殭屍圍城</strong><span>配裝 · 三張戰場</span></button>
+      <button id="mode-classic" class="mode" type="button" aria-pressed="false"><strong>經典決鬥</strong><span>上一版 1 對 1 規則</span></button>
+    </div>
+    <div id="options">
+      <div id="pk-map-controls" hidden><span class="option-heading">PK 戰場</span><div id="pk-map-options" class="options-row"></div><p id="pk-map-help" class="option-help"></p></div>
+      <div id="difficulty-controls"><span class="option-heading">對手難度</span><div id="difficulty-options" class="options-row"></div><p id="difficulty-help" class="option-help"></p></div>
+      <div id="map-controls" hidden><span class="option-heading">PvE 戰場</span><div id="map-options" class="options-row"></div><p id="map-help" class="option-help"></p></div>
+    </div>
+    <button id="start-btn" type="button">開始決鬥</button>
+    <div id="menu-actions" class="menu-actions">
+      <button id="net-open" type="button">連線大廳</button>
+      <button id="install-open" type="button">安裝 App</button>
+    </div>
+    <button id="configure-btn" type="button" hidden>先編輯配裝</button>
+    <button id="menu-btn" type="button" hidden>回主選單</button>
+    <p id="control-guide"></p>
+    <p id="personal-record"></p>
+  </main>
+</div>
+<div id="briefing" hidden>
+  <section class="brief-card" aria-labelledby="brief-title">
+    <header class="brief-heading"><div><h2 id="brief-title">出擊配裝</h2><p id="brief-note"></p></div><strong id="brief-clock"></strong></header>
+    <div class="brief-progress" id="brief-progress" hidden><i id="brief-bar"></i></div>
+    <div id="kit-options" aria-label="預設套件"></div>
+    <div id="slot-grid"></div>
+    <div class="brief-buttons"><button id="brief-cancel" type="button">返回</button><button id="brief-confirm" type="button">確認</button></div>
+  </section>
+</div>
+<div id="online-lobby" class="net-cover" hidden>
+  <main class="net-card" aria-label="連線大廳">
+    <header class="net-heading">
+      <div><small>方塊人 3D 槍戰</small><h2>連線大廳</h2></div>
+      <button id="net-home" type="button" class="net-quiet">回主選單</button>
+    </header>
+    <div id="net-status" role="status" class="net-status">連線中…</div>
+    <section id="net-auth" hidden>
+      <div id="net-auth-choice" class="net-fields auth-choice">
+        <button id="net-guest" type="button" class="net-action">遊客遊玩</button>
+        <button id="net-register" type="button" class="net-quiet">建立帳號</button>
+        <button id="net-login" type="button" class="net-quiet">登入帳號</button>
+      </div>
+      <form id="net-account-form" hidden>
+        <h3 id="net-account-title"></h3>
+        <label for="net-email">電子郵件</label>
+        <input id="net-email" type="email" maxlength="254" autocomplete="email" required>
+        <label for="net-password">密碼</label>
+        <input id="net-password" type="password" minlength="6" maxlength="128" autocomplete="new-password" required>
+        <label id="net-password-confirm-label" for="net-password-confirm">再次輸入密碼</label>
+        <input id="net-password-confirm" type="password" minlength="6" maxlength="128" autocomplete="new-password">
+        <div class="net-fields"><button id="net-auth-back" type="button" class="net-quiet">返回</button><button id="net-account-submit" type="submit" class="net-action">建立帳號</button></div>
+      </form>
+    </section>
+    <form id="net-signup" hidden>
+      <label for="net-name">你想讓同學看到的暱稱</label>
+      <div class="net-fields"><input id="net-name" name="name" maxlength="18" placeholder="輸入暱稱" required><button type="submit" class="net-action">進入大廳</button></div>
+      <button id="net-signup-back" type="button" class="net-quiet">使用其他帳號</button>
+    </form>
+    <div id="net-content" hidden>
+      <div class="net-identity"><div><b id="net-me"></b><small id="net-account-kind"></small></div><div class="net-fields"><button id="net-copy" type="button" class="net-quiet" aria-label="複製我的好友代碼"></button><button id="net-upgrade" type="button" class="net-quiet">綁定帳號</button><button id="net-logout" type="button" class="net-quiet">登出</button></div></div>
+      <div id="net-room" class="net-room" hidden>
+        <div><b id="net-room-title"></b><small id="net-room-detail"></small></div>
+        <button id="net-ready" type="button" class="net-action" hidden>我準備好了</button>
+        <button id="net-cancel" type="button" class="net-quiet">取消</button>
+      </div>
+      <label class="net-arena-choice" for="net-map">開房戰場 <select id="net-map" aria-describedby="net-map-detail"><option value="random">隨機戰場</option></select></label>
+        <small id="net-map-detail"></small>
+      <nav id="net-tabs" class="net-tabs" aria-label="大廳頁面">
+        <button type="button" data-net-tab="players" aria-pressed="true">在線玩家</button>
+        <button type="button" data-net-tab="friends" aria-pressed="false">好友</button>
+        <button type="button" data-net-tab="notices" aria-pressed="false">邀請與通知 <span id="net-badge" hidden></span></button>
+      </nav>
+      <section id="net-page-players" class="net-page">
+        <div class="net-section-title"><h3 id="net-online-count">在線玩家</h3><button id="net-match" type="button" class="net-action">快速找對手</button></div>
+        <div id="net-players" class="net-list"></div>
+      </section>
+      <section id="net-page-friends" class="net-page" hidden>
+        <form id="net-add" class="net-fields"><input id="net-friend-code" maxlength="8" autocapitalize="characters" aria-label="好友代碼" placeholder="輸入 8 碼好友代碼" required><button type="submit" class="net-action">加好友</button></form>
+        <div id="net-friends" class="net-list"></div>
+      </section>
+      <section id="net-page-notices" class="net-page" hidden><div id="net-notices" class="net-list"></div></section>
+    </div>
+  </main>
+</div>
+<div id="install-panel" class="net-cover" hidden>
+  <section class="net-card net-compact" aria-labelledby="install-title">
+    <header class="net-heading"><h2 id="install-title">安裝到主畫面</h2><button id="install-close" class="net-quiet" type="button">關閉</button></header>
+    <p id="install-help"></p>
+  </section>
+</div>
+
+<script src="./firebase-config.js" defer></script>
+<script src="./firebase-client.js" defer></script>
+<script src="./game.js" defer></script>
+<script src="./duel-rules.js" defer></script>
+<script src="./battle.js" defer></script>
+<script src="./lobby.js" defer></script>
+<script src="./pwa.js" defer></script>
+</body>
+</html>

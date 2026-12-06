@@ -1,0 +1,24 @@
+'use strict';
+const cacheName='blockman-netplay-4';
+const files=[
+    './','./index.html','./online.css','./game.js','./duel-rules.js','./battle.js','./lobby.js','./pwa.js','./firebase-client.js','./firebase-config.js',
+    './firebase-sdk.js','./manifest.webmanifest','./icon-192.png','./icon-512.png','./icon-maskable.png'
+];
+self.addEventListener('install',event=>{
+    event.waitUntil(caches.open(cacheName).then(cache=>cache.addAll(files)));
+});
+self.addEventListener('activate',event=>{
+    event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith('blockman-netplay-')&&key!==cacheName).map(key=>caches.delete(key)))).then(()=>self.clients.claim()));
+});
+self.addEventListener('fetch',event=>{
+    if(event.request.method!=='GET') return;
+    const url=new URL(event.request.url);
+    const own=new URL(self.registration.scope);
+    if(url.origin!==own.origin || !url.pathname.startsWith(own.pathname) || url.pathname.startsWith('/__/firebase/')) return;
+    if(event.request.mode==='navigate' || url.pathname.endsWith('/firebase-config.js')) {
+        const cached=event.request.mode==='navigate'?'./index.html':'./firebase-config.js';
+        event.respondWith(fetch(event.request).catch(()=>caches.match(cached)));
+        return;
+    }
+    event.respondWith(caches.match(event.request).then(reply=>reply||fetch(event.request)));
+});
