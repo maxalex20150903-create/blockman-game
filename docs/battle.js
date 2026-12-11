@@ -71,7 +71,7 @@
         const startX=actor.x,startZ=actor.z;
         const distance=Math.hypot(dx,dz);
         const stepCount=Math.max(1,Math.ceil(distance/.54));
-        for(let i=0;i<stepCount;i++) moveEntity(actor,dx/stepCount,dz/stepCount,PLAYER_RADIUS,Math.min(actor.y,y)-EYE_HEIGHT);
+        for(let i=0;i<stepCount;i++) moveEntity(actor,dx/stepCount,dz/stepCount,PLAYER_RADIUS,y>EYE_HEIGHT ? Math.min(y,actor.y+.75)-EYE_HEIGHT : 0);
         actor.y=y;
         return Math.hypot(actor.x-startX,actor.z-startZ);
     }
@@ -140,7 +140,7 @@
             tracers.push({from,x:from.x+direction.x*length,y:from.y+direction.y*length,z:from.z+direction.z*length,color:weapon.color,life:.14});
             if(Math.hypot(other.x-player.x,other.z-player.z)<55) playSound('enemy');
         }
-        if(local.hp<player.hp) damageTimer=.30;
+        if(local.hp<player.hp) damageCue(other);
         if(player.hp!==local.hp) {player.hp=local.hp;updateVitals();}
         if(sameRound && local.flash!==previous[session.side].flash && local.hit>0) {
             state.hits++;
@@ -148,9 +148,7 @@
             remote.hp=other.hp;
             showHitHealth(remote,local.hit,false);
             el('target-name').textContent=session.otherName;
-            hitTimer=other.hp===0?.27:.18;
-            el('hit-marker').style.color=other.hp===0?'#ff9077':'#eefff8';
-            playSound(other.hp===0?'kill':'hit');
+            hitCue(local.hit,false,other.hp===0);
         }
         if(sameRound && local.gadget===0 && previous[session.side].gadget===1) {
             showToast(`${selectedGadget.name}已使用`,selectedGadget.color);
@@ -210,7 +208,7 @@
 
     function pushFrame(session,now) {
         if(!session.view || session.finished) return;
-        const data={x:player.x,y:player.y,z:player.z,a:player.yaw,p:player.pitch,w:currentWeaponIdx,
+        const data={x:player.x,y:clamp(player.y,2.5,9.19),z:player.z,a:player.yaw,p:player.pitch,w:currentWeaponIdx,
             r:session.view.r,n:++session.frameNumber};
         if(session.board) {
             frame(session.board,'h',data,now,acceptMovement);
@@ -267,7 +265,7 @@
         if(triggerHeld && currentWeapon().automatic) fire();
     }
     function sendAction(session,kind,slot) {
-        const event={kind,n:++session.sequence,r:session.view.r,w:slot,a:player.yaw,p:clamp(player.pitch+recoilPitch,-1.4,1.4)};
+        const event={kind,n:++session.sequence,r:session.view.r,w:slot,a:clamp(player.yaw+recoilYaw,-6.4,6.4),p:clamp(player.pitch+recoilPitch,-1.4,1.4)};
         if(slot<3) session.pending[slot]=event.n;
         const now=session.api.now();
         if(session.board) {
@@ -298,10 +296,7 @@
         const direction=getCameraForward(event.a,event.p);
         const distance=Math.min(95,coverDistance(player.x,player.y,player.z,direction,weapon.range));
         tracers.push({x:player.x+direction.x*distance,y:player.y+direction.y*distance,z:player.z+direction.z*distance,color:weapon.color,life:.10});
-        recoilOffset=Math.min(45,recoilOffset+weapon.recoilKick);
-        recoilPitch=Math.min(.105,recoilPitch+weapon.recoilPitch);
-        muzzleFlash=.055;
-        playSound(weapon.sound);
+        shotFeedback(weapon);
     }
     function reload() {
         const session=match,weapon=currentWeapon();

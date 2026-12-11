@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>方塊人 3D 槍戰｜五境對決</title>
+<title>方塊人 3D｜殭屍圍城</title>
 <style>
 :root{color-scheme:dark;--mint:#abffdb;--teal:#62f0be;--amber:#ffc578;--ink:#081219;--panel:#101e26;--line:#edf9ff25;--muted:#b5c9cf}
 *{box-sizing:border-box}
@@ -137,10 +137,14 @@ h1{font-size:clamp(36px,7.4vw,94px);line-height:.99;letter-spacing:-.075em;margi
 <link rel="apple-touch-icon" href="./icon-192.png">
 <link rel="icon" href="./icon-192.png">
 <link rel="stylesheet" href="./online.css">
+<link rel="stylesheet" href="./mobile.css?v=9">
+<link rel="stylesheet" href="./command.css?v=10">
 </head>
 <body>
 <canvas id="game" aria-label="方塊人 3D 槍戰場景"></canvas>
 <div id="damage-flash"></div>
+<div id="directional-damage" aria-hidden="true"></div>
+<div id="hit-caption" aria-hidden="true"></div>
 <div id="sniper-scope"></div>
 <div id="crosshair" hidden aria-hidden="true"><i style="--arm:0"></i><i style="--arm:1"></i><i style="--arm:2"></i><i style="--arm:3"></i></div>
 <div id="hit-marker" aria-hidden="true"><i style="--arm:0"></i><i style="--arm:1"></i><i style="--arm:2"></i><i style="--arm:3"></i></div>
@@ -149,6 +153,8 @@ h1{font-size:clamp(36px,7.4vw,94px);line-height:.99;letter-spacing:-.075em;margi
     <div id="duel-balance" class="team">你 <b id="player-wins">0</b></div>
     <div id="survival-balance" class="team" hidden>分數 <b id="score">0</b></div>
     <div><div id="clock">0:45</div><small id="round-label">第 1 回合</small><div id="map-label"></div></div>
+    <div id="battle-blue" class="team" hidden>藍隊 <b id="blue-tickets">180</b></div>
+    <div id="battle-red" class="team" hidden><b id="red-tickets">180</b> 紅隊</div>
     <div id="duel-rival" class="team"><b id="bot-wins">0</b><span id="duel-opponent-name">電腦</span></div>
     <div id="survival-wave" class="team" hidden>波次 <b id="wave">1</b></div>
   </div>
@@ -169,6 +175,23 @@ h1{font-size:clamp(36px,7.4vw,94px);line-height:.99;letter-spacing:-.075em;margi
     </div>
     <button id="auto-fire-btn" class="ui-pill" type="button" hidden style="margin-top:5px;pointer-events:auto" aria-pressed="false">自動開火關</button>
   </div>
+  <div id="duel-decisive" hidden><strong></strong><i></i></div>
+  <div id="drill-stats" hidden></div>
+  <div id="battle-zones" aria-label="據點狀態" hidden>
+    <span id="zone-A">A<i></i></span><span id="zone-B">B<i></i></span><span id="zone-C">C<i></i></span>
+  </div>
+  <div id="support-hud" hidden>
+    <div class="support-header"><strong>FBI 支援</strong><span id="support-count">4/4</span></div>
+    <div class="support-roster">
+      <span id="support-0" data-name="隼"><i></i></span>
+      <span id="support-1" data-name="鐵杉"><i></i></span>
+      <span id="support-2" data-name="燈塔"><i></i></span>
+      <span id="support-3" data-name="北星"><i></i></span>
+    </div>
+  </div>
+  <div id="boss-hud" hidden><div class="stat-row"><span id="boss-name">巨型殭屍</span> <b id="boss-hp"></b></div><div class="track"><b id="boss-bar"></b></div></div>
+  <canvas id="pk-minimap" width="116" height="116" aria-label="PK 地圖與設施" hidden></canvas>
+  <div id="interaction-hint" hidden></div>
   <div id="toast"></div>
   <div id="spawn-protection" hidden>出生保護</div>
   <div id="threat-status" hidden>狙擊手正在瞄準</div>
@@ -177,48 +200,141 @@ h1{font-size:clamp(36px,7.4vw,94px);line-height:.99;letter-spacing:-.075em;margi
 </div>
 <div id="mobile-controls" hidden>
   <div id="look-zone"></div>
-  <div id="joystick-zone"><div id="joystick-knob"></div></div>
+  <div id="joystick-zone"><div id="joystick-pad"><div id="joystick-knob"></div></div></div>
   <button id="btn-scope" class="action-btn" type="button">瞄準</button>
   <button id="btn-jump" class="action-btn" type="button">跳躍</button>
   <button id="btn-reload" class="action-btn" type="button">換彈</button>
   <button id="btn-shoot" class="action-btn" type="button">射擊</button>
+  <button id="btn-interact" class="action-btn" type="button" hidden>攀梯</button>
+  <button id="btn-left-fire" class="action-btn" type="button" aria-label="左手射擊" hidden>射擊</button>
   <button id="btn-dash" class="action-btn" type="button">衝刺</button>
 </div>
-<div id="blocker">
-  <main class="menu">
-    <details id="release-notes" class="release-notes">
-      <summary><span>更新日誌</span><span class="release-summary">首頁與電腦 PK 更新</span></summary>
-      <ol>
-        <li><time datetime="2026-12-06">12/06</time><strong>首頁與電腦 PK 更新</strong><p>首頁加入更新日誌。電腦會貼牆切角、探頭射擊、側衝和換邊。修正門角卡住的情況，牆面會阻擋移動和子彈。</p></li>
-        <li><time datetime="2026-12-06">12/06</time><strong>五境對決</strong><p>新增五張 PK 地圖、出生保護和 10 秒配裝。可建立帳號，也可用遊客身分遊玩。</p></li>
-        <li><time datetime="2026-12-06">12/06</time><strong>手機連線版</strong><p>加入好友邀請、快速配對和手機主畫面安裝。</p></li>
-      </ol>
-    </details>
-    <header>
-      <small id="menu-kicker">方塊人 3D 槍戰</small>
-      <h1 id="menu-title">峽谷<span>競技場</span></h1>
-      <p id="menu-description">在掩體之間找角度，和電腦對手一回合一回合拚勝負。</p>
-    </header>
-    <div class="mode-buttons" id="mode-buttons" aria-label="遊戲模式">
-      <button id="mode-duel" class="mode" type="button" aria-pressed="true"><strong>進階 PK</strong><span>電腦對手 · 五種難度</span></button>
-      <button id="mode-survival" class="mode" type="button" aria-pressed="false"><strong>PvE 殭屍圍城</strong><span>配裝 · 三張戰場</span></button>
-      <button id="mode-classic" class="mode" type="button" aria-pressed="false"><strong>經典決鬥</strong><span>上一版 1 對 1 規則</span></button>
+<div id="airdrop-hud" hidden>
+  <div class="airdrop-title">
+    <p id="airdrop-wave"></p>
+    <strong>FBI 小隊</strong>
+    <span id="airdrop-stage">空中支援抵達</span>
+    <div class="airdrop-track"><i id="airdrop-progress"></i></div>
+  </div>
+  <button id="airdrop-skip" type="button">略過動畫</button>
+</div>
+<div id="blocker" data-view="lobby">
+  <main class="menu command-menu">
+    <div id="command-scroll" class="command-scroll">
+      <div class="command-content">
+        <div id="command-mast" class="command-mast">
+          <div id="command-brand" class="command-brand"><span aria-hidden="true" class="command-insignia"></span><div><b>方塊人 3D</b><span>殭屍圍城</span></div></div>
+          <nav id="menu-actions" class="menu-actions" aria-label="大廳工具">
+            <button id="aim-open" type="button">操作設定</button>
+            <button id="install-open" type="button">安裝 App</button>
+            <button id="net-open" type="button">連線大廳</button>
+          </nav>
+        </div>
+        <div class="command-grid">
+          <div class="command-mission">
+            <header class="command-hero">
+              <div class="command-hero-art" aria-hidden="true"></div>
+              <small id="menu-kicker">指揮大廳</small>
+              <h1 id="menu-title">殭屍圍城</h1>
+              <p id="menu-description">每清完十波有 FBI 小隊前來支援。</p>
+            </header>
+            <div class="mode-buttons" id="mode-buttons" role="group" aria-label="遊戲模式">
+              <button id="mode-survival" class="mode" type="button" aria-pressed="true"><i aria-hidden="true"></i><strong>殭屍圍城</strong><span>波次生存・首領</span></button>
+              <button id="mode-frontline" class="mode" type="button" aria-pressed="false"><i aria-hidden="true"></i><strong>全面戰場</strong><span>12 對 12・佔點</span></button>
+              <button id="mode-duel" class="mode" type="button" aria-pressed="false"><i aria-hidden="true"></i><strong>五境對決</strong><span>1 對 1・五張地圖</span></button>
+              <button id="mode-training" class="mode" type="button" aria-pressed="false"><i aria-hidden="true"></i><strong>射擊靶場</strong><span>60 秒・12 個目標</span></button>
+            </div>
+          </div>
+          <section id="command-config" aria-label="戰場與玩法選擇">
+            <figure class="command-map">
+              <canvas id="command-map-preview" width="460" height="180" role="img" aria-label="戰場俯視圖"></canvas>
+              <figcaption>
+                <div class="command-map-meta">
+                  <div><strong id="command-map-name"></strong><span id="command-map-detail"></span></div>
+                  <span id="command-map-size"></span>
+                </div>
+                <ul id="command-map-key" hidden aria-label="地圖圖例">
+                  <li data-feature="ladders">梯子</li>
+                  <li data-feature="pads">彈跳板</li>
+                  <li data-feature="rests">架槍點</li>
+                </ul>
+              </figcaption>
+            </figure>
+            <div id="options">
+              <div id="drill-controls" hidden><span class="option-heading">靶場訓練</span><div id="drill-options" class="options-row" role="group" aria-label="靶場訓練"></div><p id="drill-help" class="option-help"></p></div>
+              <div id="pk-map-controls" hidden><span class="option-heading">戰場</span><div id="pk-map-options" class="options-row" role="group" aria-label="PK 戰場"></div></div>
+              <div id="difficulty-controls"><span class="option-heading">對手難度</span><div id="difficulty-options" class="options-row" role="group" aria-label="對手難度"></div><p id="difficulty-help" class="option-help"></p></div>
+              <div id="horde-controls" hidden><span class="option-heading">圍城玩法</span><div id="horde-options" class="options-row" role="group" aria-label="圍城玩法"></div><p id="horde-help" class="option-help"></p></div>
+              <div id="map-controls" hidden><span class="option-heading">戰場</span><div id="map-options" class="options-row" role="group" aria-label="圍城戰場"></div></div>
+            </div>
+          </section>
+        </div>
+        <div id="command-footer" class="command-footer">
+          <p id="control-guide"></p>
+          <p id="personal-record"></p>
+          <details id="release-notes" class="release-notes">
+            <summary><span>更新日誌</span></summary>
+            <ol>
+              <li><strong>指揮大廳</strong><p>可從大廳切換模式、預覽實際地圖並編輯配裝。手機上滑動大廳時也能看到出擊按鈕。</p></li>
+              <li><strong>20 種殭屍與射擊後座</strong><p>加入三分鐘急襲和首領連戰。連發會累積後座，各把武器回正速度不同。</p></li>
+              <li><strong>手機操作與射擊訓練</strong><p>五境對決加入決勝區。靶場加入移動靶、遠近混合、命中率與連中統計。新增固定搖桿、按住開鏡與視野設定。</p></li>
+              <li><strong>全面戰場與空中支援</strong><p>斷潮河谷 12 對 12。殭屍圍城每清完十波可獲 FBI 四人支援。</p></li>
+              <li><strong>立體 PK 與手機按鍵</strong><p>五張地圖重設，加入攀梯、彈跳板和架槍。更新槍模、射擊動畫與手機按鍵設定。</p></li>
+              <li><strong>手機操作與殭屍圍城</strong><p>浮動搖桿、陀螺儀、射擊靶場、五把新槍與三種新殭屍。</p></li>
+              <li><time datetime="2026-12-06">12/06</time><strong>首頁與電腦 PK 更新</strong><p>首頁加入更新日誌。電腦會貼牆切角、探頭射擊、側衝和換邊。修正門角卡住的情況，牆面會阻擋移動和子彈。</p></li>
+              <li><time datetime="2026-12-06">12/06</time><strong>五境對決</strong><p>新增五張 PK 地圖、出生保護和 10 秒配裝。可建立帳號，也可用遊客身分遊玩。</p></li>
+              <li><time datetime="2026-12-06">12/06</time><strong>手機連線版</strong><p>加入好友邀請、快速配對和手機主畫面安裝。</p></li>
+            </ol>
+          </details>
+        </div>
+      </div>
     </div>
-    <div id="options">
-      <div id="pk-map-controls" hidden><span class="option-heading">PK 戰場</span><div id="pk-map-options" class="options-row"></div><p id="pk-map-help" class="option-help"></p></div>
-      <div id="difficulty-controls"><span class="option-heading">對手難度</span><div id="difficulty-options" class="options-row"></div><p id="difficulty-help" class="option-help"></p></div>
-      <div id="map-controls" hidden><span class="option-heading">PvE 戰場</span><div id="map-options" class="options-row"></div><p id="map-help" class="option-help"></p></div>
+    <div class="command-dock">
+      <div class="command-dock-inner">
+        <div id="command-selection" class="command-selection" aria-live="polite"><span id="command-variant"></span><strong id="command-deploy-map"></strong></div>
+        <div class="command-dock-actions">
+          <button id="configure-btn" type="button" hidden>配裝</button>
+          <button id="start-btn" type="button">準備出擊</button>
+          <button id="menu-btn" type="button" hidden>回主選單</button>
+        </div>
+      </div>
     </div>
-    <button id="start-btn" type="button">開始決鬥</button>
-    <div id="menu-actions" class="menu-actions">
-      <button id="net-open" type="button">連線大廳</button>
-      <button id="install-open" type="button">安裝 App</button>
-    </div>
-    <button id="configure-btn" type="button" hidden>先編輯配裝</button>
-    <button id="menu-btn" type="button" hidden>回主選單</button>
-    <p id="control-guide"></p>
-    <p id="personal-record"></p>
   </main>
+</div>
+<div id="aim-settings" hidden>
+  <section class="aim-panel" role="dialog" aria-modal="true" aria-labelledby="aim-title">
+    <header><h2 id="aim-title">操作設定</h2><button id="aim-close" type="button">完成</button></header>
+    <p>右側滑動轉向。也可長按射擊並拖曳瞄準。</p>
+    <section class="layout-settings" aria-label="手機按鍵">
+      <label for="shoot-mode">右側射擊鍵</label><select id="shoot-mode"><option value="hip">直接射擊</option><option value="ads">按住開鏡並射擊</option></select>
+      <div class="aim-checks"><label><input type="checkbox" id="left-fire"> 左手射擊鍵</label><label><input type="checkbox" id="show-minimap"> PK 小地圖</label></div>
+      <div class="layout-pickers">
+        <label for="stick-mode">移動搖桿<select id="stick-mode"><option value="floating">浮動</option><option value="fixed">固定</option></select></label>
+        <label for="scope-mode">瞄準鍵<select id="scope-mode"><option value="toggle">點一下切換</option><option value="hold">按住開鏡</option></select></label>
+      </div>
+      <label class="aim-range" for="fov-range">未開鏡視野 <output id="fov-value"></output><input id="fov-range" type="range" min="60" max="90" step="5"></label>
+      <button id="hud-open" type="button">編輯手機按鍵</button>
+    </section>
+    <label for="gyro-mode">陀螺儀模式</label>
+    <select id="gyro-mode"><option value="off">關閉</option><option value="ads">開鏡時啟用</option><option value="always">全程啟用</option></select>
+    <label class="aim-range" for="touch-sensitivity">滑動靈敏度 <output id="touch-value"></output><input id="touch-sensitivity" type="range" min="35" max="175" step="5"></label>
+    <label class="aim-range" for="ads-sensitivity">開鏡滑動靈敏度 <output id="ads-value"></output><input id="ads-sensitivity" type="range" min="35" max="175" step="5"></label>
+    <label class="aim-range" for="gyro-sensitivity">陀螺儀靈敏度 <output id="gyro-value"></output><input id="gyro-sensitivity" type="range" min="20" max="200" step="5"></label>
+    <label class="aim-range" for="gyro-fire-sensitivity">射擊中陀螺儀倍率 <output id="gyro-fire-value"></output><input id="gyro-fire-sensitivity" type="range" min="20" max="200" step="5"></label>
+    <label><input type="checkbox" id="invert-aim"> 反轉上下瞄準</label>
+    <div class="aim-task"><button id="aim-enable" type="button">啟用感應器</button><button id="aim-zero" type="button">重新校準</button></div>
+    <p id="gyro-status" role="status">請在手機瀏覽器允許動作感應。</p>
+  </section>
+</div>
+<div id="hud-editor" hidden aria-label="手機按鍵編輯">
+  <div id="hud-edit-field"></div>
+  <section class="hud-editor-bar">
+    <div><strong>拖曳按鍵調整位置</strong><p id="hud-orientation"></p></div>
+    <label>大小 <input id="hud-scale" type="range" min="85" max="130" step="5" aria-label="按鍵大小"></label>
+    <label>透明度 <input id="hud-opacity" type="range" min="35" max="100" step="5" aria-label="按鍵透明度"></label>
+    <button id="hud-reset" type="button">恢復預設</button>
+    <button id="hud-close" type="button">完成</button>
+  </section>
 </div>
 <div id="briefing" hidden>
   <section class="brief-card" aria-labelledby="brief-title">
@@ -232,8 +348,8 @@ h1{font-size:clamp(36px,7.4vw,94px);line-height:.99;letter-spacing:-.075em;margi
 <div id="online-lobby" class="net-cover" hidden>
   <main class="net-card" aria-label="連線大廳">
     <header class="net-heading">
-      <div><small>方塊人 3D 槍戰</small><h2>連線大廳</h2></div>
-      <button id="net-home" type="button" class="net-quiet">回主選單</button>
+      <div><small>方塊人 3D・五境對決</small><h2>連線大廳</h2></div>
+      <button id="net-home" type="button" class="net-quiet">回指揮大廳</button>
     </header>
     <div id="net-status" role="status" class="net-status">連線中…</div>
     <section id="net-auth" hidden>
@@ -293,9 +409,10 @@ h1{font-size:clamp(36px,7.4vw,94px);line-height:.99;letter-spacing:-.075em;margi
 
 <script src="./firebase-config.js" defer></script>
 <script src="./firebase-client.js" defer></script>
-<script src="./game.js" defer></script>
-<script src="./duel-rules.js" defer></script>
-<script src="./battle.js" defer></script>
+<script src="./game.js?v=10" defer></script>
+<script src="./mobile.js?v=10" defer></script>
+<script src="./duel-rules.js?v=6" defer></script>
+<script src="./battle.js?v=9" defer></script>
 <script src="./lobby.js" defer></script>
 <script src="./pwa.js" defer></script>
 </body>

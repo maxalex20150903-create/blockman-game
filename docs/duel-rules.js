@@ -108,7 +108,7 @@
         const dx=input.x-actor.x,dz=input.z-actor.z;
         const length=Math.hypot(dx,dz);
         const scale=Math.min(1,track.budget/Math.max(length,.001));
-        const actual=move(actor,dx*scale,dz*scale,limit(input.y,2.5,8.1));
+        const actual=move(actor,dx*scale,dz*scale,limit(input.y,2.5,9.19));
         track.budget=Math.max(0,track.budget-actual);
     }
     function action(board,side,event,now,geometry) {

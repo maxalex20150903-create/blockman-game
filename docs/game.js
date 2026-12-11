@@ -21,12 +21,14 @@ let bestScore = 0;
 try { bestScore = Math.max(0, Number(localStorage.getItem(BEST_KEY)) || 0); } catch {}
 
 function recordScore() {
-    if (player.score <= bestScore) return;
+    if (state.horde!=='endless' || player.score <= bestScore) return;
     bestScore = player.score;
     try { localStorage.setItem(BEST_KEY, String(bestScore)); } catch {}
 }
 
 const sounds = {
+    radio: ['triangle', 720, 320, .22, .13],
+    rotor: ['triangle', 74, 36, .115, .13],
     pistol: ['triangle', 186, 36, .096, .14],
     swing: ['triangle', 168, 61, .19, .15],
     shield: ['sine', 385, 810, .26, .13],
@@ -40,6 +42,7 @@ const sounds = {
     reload: ['triangle', 280, 430, .09, .10],
     empty: ['square', 170, 120, .05, .06],
     enemy: ['triangle', 230, 83, .14, .095],
+    launch: ['sine', 116, 690, .21, .12],
     dash: ['triangle', 145, 310, .16, .1],
     ready: ['sine', 330, 440, .12, .11],
     go: ['sine', 515, 780, .22, .15],
@@ -78,57 +81,36 @@ function playSound(type) {
 const EYE_HEIGHT = 2.5;
 const PLAYER_RADIUS = .72;
 const WIN_TARGET = 5;
-const ROUND_SECONDS = 45;
 const DASH_TIME = 2.6;
 const player = {x: 0, y: EYE_HEIGHT, z: 23, yaw: 0, pitch: 0, velY: 0, canJump: true, hp: 100, maxHp: 100, score: 0, wave: 1, dash: 0, dashLeft: 0, dashX: 0, dashZ: 0};
-const legacyWeaponSpecs = [
-    { name: '突擊步槍', short:'步槍', model:'rifle', sound: 'rifle', cooldown: .118, damage: 24, pellets: 1, spread: .017, zoomFov: 51, magSize: 24, reloadTime: .98, recoilPitch: .010, recoilKick: 14, color: '#baffd8', range: 125, automatic: true },
-    { name: '脈衝散彈', short:'散彈', model:'shotgun', sound: 'shotgun', cooldown: .55, damage: 18, pellets: 7, spread: .112, zoomFov: 57, magSize: 7, reloadTime: 1.22, recoilPitch: .047, recoilKick: 28, color: '#ffc378', range: 64, automatic: false },
-    { name: '遠程狙擊', short:'狙擊', model:'sniper', sound: 'sniper', cooldown: .94, damage: 81, pellets: 1, spread: .009, zoomFov: 25, magSize: 5, reloadTime: 1.38, recoilPitch: .059, recoilKick: 33, color: '#c5b8ff', range: 135, automatic: false }
-];
-
-const weapons = legacyWeaponSpecs.map(weapon=>({...weapon}));
-const canyonCover = [];
+const weapons=[];
 function cover(x, z, w, d, h, color, top, style) {
     return {x, y: 0, z, w, d, h, color, top, style};
 }
-for (const side of [-1, 1]) {
-    const teal = side === 1;
-    const cargo = teal ? '#358779' : '#ae603d';
-    const trim = teal ? '#62baa1' : '#e69b60';
-    canyonCover.push(
-        cover(side * 13, side * 12, 8, 4, 5.4, cargo, trim, 'cargo'),
-        cover(side * 17, side * -11, 4.8, 7, 4.1, '#596669', '#819393', 'stone'),
-        cover(side * 5.4, side * 10.5, 4, 2.9, 2.18, cargo, trim, 'cargo'),
-        cover(side * 9.4, side * -1.6, 3.4, 5.1, 4.6, '#66736e', '#96a393', 'stone'),
-        cover(side * 25, 0, 1.2, 51.2, 4.6, '#68534a', '#aa7762', 'wall'),
-        cover(0, side * 25.6, 51.2, 1.2, 4.6, '#63544e', '#a4816e', 'wall')
-    );
-}
-canyonCover.push(cover(0, 0, 5.6, 3.1, 4.5, '#526265', '#879e96', 'stone'));
-
 const enemies = [];
 const pickups = [];
 const tracers = [];
 const sparks = [];
 const state = {
     mode: 'survival', mapID:'docks', pkMap:'harbor', spawnGrace:0, difficulty:1, screen: 'menu', phase: 'ready', paused: false, round: 1, wins: 0, losses: 0,
-    time: ROUND_SECONDS, phaseTime: 0, countdown: null, elapsed: 0, shots: 0, hits: 0, kills: 0, summary: null, shield:0
+    time: 0, drill:'fixed', horde:'endless', heads:0, streak:0, bestStreak:0, phaseTime: 0, countdown: null, elapsed: 0, shots: 0, hits: 0, kills: 0, summary: null, shield:0
 };
 let activeMap = null;
-let obstacles = canyonCover;
+let mapRefresh=0;
+let obstacles = [];
 let arenaBound = 24.2;
 let navPoints = [], navEdges = [];
 let currentWeaponIdx = 0;
 let shotDelay = 0, reloadLeft = 0, equipLeft = 0;
 let isScoped = false, autoFire = false, triggerHeld = false;
-let recoilOffset = 0, recoilPitch = 0, muzzleFlash = 0, bobTimer = 0, moving = 0;
+let recoilOffset = 0, recoilPitch = 0, recoilYaw=0, muzzleFlash = 0, bobTimer = 0, moving = 0;
+let aimBlend=0, shotClock=1, boltTravel=0;
+const casings=[];
 let hitTimer = 0, damageTimer = 0, toastTimer = 0, fov = 70;
 let fallbackAim = false, requestedLock = false;
 
 const keys = new Set();
-let joyX = 0, joyY = 0, joyPointer = null, lookPointer = null;
-let lookX = 0, lookY = 0, firePointer = null;
+let joyX = 0, joyY = 0;
 const blocker = el('blocker');
 const hud = el('hud');
 const startBtn = el('start-btn');
@@ -137,7 +119,7 @@ const roundMessage = el('round-message');
 const ammoEl = el('ammo');
 const toastEl = el('toast');
 
-function isDuel() { return state.mode === 'duel' || state.mode === 'classic' || state.mode === 'online'; }
+function isDuel() { return state.mode === 'duel' || state.mode === 'online'; }
 function currentWeapon() { return weapons[currentWeaponIdx]; }
 function inGame() { return state.screen === 'match' && !state.paused; }
 function fighting() { return inGame() && state.phase === 'fight'; }
@@ -158,24 +140,42 @@ function updateVitals() {
 
 function updateMatchHud() {
     const duel = isDuel();
+    const teamMatch=isFrontline();
+    showFrontHud(teamMatch);
+    updateSupportHud();
+    updateTrainingHud();
+    updateDecisiveHud();
     for (const id of ['duel-balance', 'duel-rival']) el(id).hidden = !duel;
-    for (const id of ['survival-balance', 'survival-wave', 'auto-fire-btn']) el(id).hidden = duel;
+    for (const id of ['survival-balance', 'survival-wave', 'auto-fire-btn']) el(id).hidden = duel || teamMatch;
     el('player-wins').textContent = state.wins;
     el('bot-wins').textContent = state.losses;
     el('duel-opponent-name').textContent=state.mode==='online'?(window.BlockmanBattle?.rivalName || '對手'):'電腦';
+    el('survival-balance').hidden=state.mode!=='survival';
     el('score').textContent = player.score;
-    el('wave').textContent = player.wave;
-    el('round-label').textContent = duel ? `第 ${state.round} 回合` : '殭屍圍城';
+    el('survival-wave').firstChild.nodeValue = state.mode==='training' ? '目標 ' : '波次 ';
+    el('wave').textContent = state.mode==='training' ? state.kills+'/12' : player.wave;
+    el('auto-fire-btn').hidden = state.mode!=='survival';
+    el('round-label').textContent = teamMatch ? '兵力票' : decisive && state.mode==='duel' && state.phase==='fight' ? '決勝區' : duel ? `第 ${state.round} 回合` : state.mode==='training' ? '射擊靶場' : `剩餘 ${enemies.length} 隻`;
     el('map-label').textContent=activeMap.name;
+    updateBossHud();
     refreshClock();
 }
 
+function updateBossHud() {
+    const titan=state.mode==='survival' && enemies.find(enemy=>bossZombies.includes(enemy.role));
+    el('boss-hud').hidden=!titan;
+    if (!titan) return;
+    el('boss-name').textContent=enemyClasses[titan.role].name;
+    el('boss-hp').textContent=`${Math.ceil(titan.hp)} / ${titan.maxHp}`;
+    el('boss-bar').style.transform=`scaleX(${titan.hp/titan.maxHp})`;
+}
+
 function refreshClock() {
-    const duel = isDuel();
-    const sec = Math.max(0, duel ? Math.ceil(state.time) : Math.floor(state.elapsed));
+    const timed = isDuel() || isFrontline() || state.mode==='training' || state.mode==='survival' && state.horde==='rush';
+    const sec = Math.max(0, timed ? Math.ceil(state.time) : Math.floor(state.elapsed));
     const label = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
     if (el('clock').textContent !== label) el('clock').textContent = label;
-    el('clock').style.color = duel && sec <= 10 ? 'var(--amber)' : '';
+    el('clock').style.color = timed && sec <= 10 ? 'var(--amber)' : '';
 }
 
 function showToast(message, color = '#72eac3') {
@@ -203,8 +203,10 @@ function setScope(active) {
 
 function selectWeapon(index, instant = false) {
     if (!weapons[index] || ((!inGame() || currentWeaponIdx === index) && !instant)) return;
+    player.rest=null;
     reloadLeft = 0;
     recoilPitch = 0;
+    recoilYaw = 0;
     currentWeaponIdx = index;
     equipLeft = instant ? 0 : .19;
     if (!instant) playSound('reload');
@@ -237,13 +239,9 @@ function reloadWeapon() {
 
 function resetInput() {
     keys.clear();
+    player.dashLeft=0;
     triggerHeld = false;
-    joyX = 0;
-    joyY = 0;
-    joyPointer = null;
-    lookPointer = null;
-    firePointer = null;
-    el('joystick-knob').style.transform = 'translate(-50%, -50%)';
+    releaseTouches();
 }
 
 function resetEffects() {
@@ -252,11 +250,17 @@ function resetEffects() {
     equipLeft = 0;
     recoilOffset = 0;
     recoilPitch = 0;
+    recoilYaw = 0;
     muzzleFlash = 0;
+    aimBlend=0;
+    shotClock=1;
+    boltTravel=0;
+    casings.length=0;
     bobTimer = 0;
     moving = 0;
     hitTimer = 0;
     damageTimer = 0;
+    clearCombatCues();
     toastTimer = 0;
     toastEl.style.opacity = '0';
     el('hit-marker').style.opacity = '0';
@@ -278,8 +282,8 @@ function refill() {
 }
 
 function resetPlayer(x, z, yaw) {
-    Object.assign(player, {x, y: EYE_HEIGHT, z, yaw, pitch: 0, velY: 0, canJump: true, hp: 100, dash: 0, dashLeft: 0});
-    fov = 70;
+    Object.assign(player, {x, y: EYE_HEIGHT, z, yaw, pitch: 0, velY: 0, canJump: true, hp: 100, dash: 0, dashLeft: 0, padLock:0, padFlight:null, climb:null, rest:null});
+    fov = hipFieldOfView();
     state.shield=0;
     el('shield-status').hidden=true;
     resetEffects();
@@ -292,32 +296,44 @@ function updateScreen() {
     repaint=true;
     const active=inGame();
     const briefing=state.screen==='briefing' || state.screen==='editor';
+    const menu=state.screen==='menu';
+    document.body.classList.toggle('in-match',active);
+    updateAirdropHud();
+    if (!active) {el('btn-interact').hidden=true;el('interaction-hint').hidden=true;}
     blocker.hidden=active || briefing;
+    blocker.dataset.view=menu?'lobby':'intermission';
     hud.hidden=!active;
     el('briefing').hidden=!briefing;
+    if (active) tickArenaMap(1);
     el('mobile-controls').hidden=!active || !mobile;
     setScope(active && isScoped);
     updateMenuOptions();
     if(active || briefing) return;
 
-    const menu=state.screen==='menu';
+    el('command-brand').hidden=!menu;
+    el('command-selection').hidden=!menu;
+    el('command-footer').hidden=!menu;
     el('mode-buttons').hidden=!menu;
     el('menu-btn').hidden=menu;
-    el('menu-actions').hidden=!menu;
+    el('menu-actions').hidden=!menu && !state.paused;
+    el('command-mast').hidden=!menu && !state.paused;
+    for(const id of ['net-open','install-open']) {
+        const button=el(id);
+        if(button) button.hidden=!menu;
+    }
     el('release-notes').hidden=!menu;
     el('personal-record').textContent=`殭屍圍城最高分 ${bestScore.toLocaleString('zh-TW')}`;
-    el('control-guide').textContent=mobile ? '左搖桿移動 · 右側滑動瞄準 · 手機橫放可看見更多戰場' : 'WASD 移動 · 左鍵射擊 · 右鍵瞄準 · 空白鍵跳躍 · Shift 衝刺 · R 換彈 · 1–4 切換 · Esc 暫停';
+    el('control-guide').textContent=mobile ? '左手移動 · 右手瞄準 · 可在操作設定編輯手機按鍵' : 'WASD 移動 · 左鍵射擊 · 右鍵瞄準 · 空白鍵跳躍 · Shift 衝刺 · R 換彈 · E 攀梯／架槍 · 1–4 切換 · Esc 暫停';
     el('control-guide').hidden=!menu;
     const title=el('menu-title');
     const description=el('menu-description');
     const survival=state.mode==='survival';
+    const training=state.mode==='training';
+    const frontline=isFrontline();
     if(menu) {
-        title.innerHTML=survival ? '殭屍<span>圍城</span>' : state.mode==='classic' ? '經典<span>決鬥</span>' : '五境<span>對決</span>';
-        el('menu-kicker').textContent='方塊人 3D 槍戰';
-        description.textContent=survival ? '從三張戰場選一張。出擊前有 10 秒選槍與道具。'
-            : state.mode==='classic' ? '使用上一版峽谷地圖和電腦對手，先拿下五回合。'
-            : '選戰場和難度，出擊前有 10 秒配裝。先拿下五回合獲勝。';
-        startBtn.textContent=survival || state.mode==='duel' ? '開始配裝' : '開始決鬥';
+        title.textContent=el('mode-'+state.mode).querySelector('strong').textContent;
+        el('menu-kicker').textContent='指揮大廳';
+        startBtn.textContent='準備出擊';
     } else if(state.paused) {
         title.textContent='遊戲暫停';
         el('menu-kicker').textContent=activeMap.name;
@@ -327,16 +343,23 @@ function updateScreen() {
     } else {
         const accuracy=state.shots ? Math.round(state.hits*100/state.shots) : 0;
         title.textContent=state.summary;
-        el('menu-kicker').textContent=survival ? activeMap.name : '決鬥結果';
+        el('menu-kicker').textContent=survival || training || frontline ? activeMap.name : '決鬥結果';
         description.textContent=survival
             ? `得分 ${player.score.toLocaleString('zh-TW')}　·　第 ${player.wave} 波　·　命中率 ${accuracy}%`
+            : frontline ? `藍隊 ${Math.ceil(front.tickets.blue)} · 紅隊 ${Math.ceil(front.tickets.red)}　｜　擊倒 ${state.kills} 人`
+            : training ? `${drills[state.drill].name} · ${state.kills}/12 靶 · 命中 ${accuracy}% · 爆頭 ${state.heads} · 最長連中 ${state.bestStreak}`
             : `你 ${state.wins}：${state.losses} ${state.mode==='online'?(window.BlockmanBattle?.rivalName || '對手'):'電腦'}　·　命中率 ${accuracy}%`;
-        startBtn.textContent=state.mode==='online'?'回連線大廳':survival?'重新配裝':'再玩一場';
+        startBtn.textContent=state.mode==='online'?'回連線大廳':survival || training?'重新配裝':'再玩一場';
         el('menu-btn').hidden=state.mode==='online';
     }
 }
 
 const gunLibrary = {
+    kestrel:{name:'紅隼連發卡賓',short:'紅隼',model:'carbine',summary:'低後座力，適合持續追瞄',sound:'rifle',damage:21,cooldown:.077,pellets:1,spread:.018,zoomFov:52,magSize:28,reloadTime:1.45,recoilPitch:.008,recoilKick:10,color:'#ff8791',range:110,automatic:true,localOnly:true},
+    glacier:{name:'冰河精準步槍',short:'冰河',model:'heavy',summary:'半自動中遠程武器',sound:'sniper',damage:56,cooldown:.35,pellets:1,spread:.009,zoomFov:35,magSize:9,reloadTime:1.28,recoilPitch:.032,recoilKick:24,color:'#83caff',range:170,automatic:false,localOnly:true},
+    storm:{name:'雷雨輕機槍',short:'雷雨',model:'lmg',summary:'大彈匣，換彈耗時',sound:'rifle',damage:22,cooldown:.104,pellets:1,spread:.029,zoomFov:54,magSize:56,reloadTime:2.35,recoilPitch:.014,recoilKick:16,color:'#f3d28a',range:124,automatic:true,localOnly:true},
+    cobalt:{name:'鈷藍雙發散彈',short:'鈷藍',model:'shotgun',summary:'短距離兩發快射，換彈頻繁',sound:'shotgun',damage:19,cooldown:.22,pellets:8,spread:.105,zoomFov:59,magSize:2,reloadTime:1.13,recoilPitch:.049,recoilKick:32,color:'#87e8eb',range:57,automatic:false,localOnly:true},
+    comet:{name:'彗星連發手槍',short:'彗星',model:'pistol',summary:'輕快的連續射擊副武器',sound:'pistol',damage:16,cooldown:.102,pellets:1,spread:.033,zoomFov:61,magSize:16,reloadTime:.94,recoilPitch:.009,recoilKick:8,color:'#efaaff',range:77,automatic:true,localOnly:true},
     sentry:{name:'哨兵連發步槍',short:'哨兵',model:'heavy',summary:'精準連射，彈匣較小',sound:'rifle',damage:31,cooldown:.19,pellets:1,spread:.010,zoomFov:47,magSize:17,reloadTime:1.23,recoilPitch:.015,recoilKick:18,color:'#9fe2ff',range:154,automatic:true},
     ember:{name:'餘燼近戰散彈',short:'餘燼',model:'shotgun',summary:'近距離火力強，換彈稍慢',sound:'shotgun',damage:15,cooldown:.39,pellets:8,spread:.14,zoomFov:60,magSize:6,reloadTime:1.49,recoilPitch:.054,recoilKick:31,color:'#ffa56f',range:61,automatic:false},
     sparrow:{name:'雲雀速射手槍',short:'雲雀',model:'pistol',summary:'長按可連射，近距離補槍',sound:'pistol',damage:14,cooldown:.14,pellets:1,spread:.041,zoomFov:63,magSize:18,reloadTime:.87,recoilPitch:.014,recoilKick:13,color:'#b9ffc8',range:70,automatic:true},
@@ -364,9 +387,9 @@ const modifications = {
 };
 
 const slots = [
-    {name:'第一把步槍', options:['rook','vector','anchor','sentry']},
-    {name:'第二把長槍', options:['rook','vector','anchor','sentry','scatter','longshot','needle','ember']},
-    {name:'手槍', options:['swift','hammer','sparrow']},
+    {name:'第一把步槍', options:['rook','vector','anchor','sentry','kestrel','glacier','storm']},
+    {name:'第二把長槍', options:['rook','vector','anchor','sentry','scatter','longshot','needle','ember','kestrel','glacier','storm','cobalt']},
+    {name:'手槍', options:['swift','hammer','sparrow','comet']},
     {name:'特殊道具', options:['aid','guard','pulse']}
 ];
 
@@ -385,11 +408,98 @@ const difficulty = [
 ];
 
 const enemyClasses = {
+    blueUnit:{name:'藍隊幹員',skin:'#a2b9bb',shirt:'#326c9f',armor:'#294350',accent:'#69dbff',weapon:'carbine'},
+    redUnit:{name:'紅隊幹員',skin:'#beaca6',shirt:'#a45045',armor:'#4f383f',accent:'#ff8a7a',weapon:'rifle'},
+    fbi:{name:'FBI 支援幹員',skin:'#96a9b4',shirt:'#244a71',armor:'#1b2c40',accent:'#9fe0ff',weapon:'heavy'},
+    sprinter:{name:'疾行殭屍',skin:'#b8edd1',shirt:'#236d83',armor:'#143849',accent:'#7cffff',weapon:'knife',hp:43,speed:10.4,damage:11,gap:.64,aim:.24,scale:.90,bonus:25},
+    brute:{name:'重甲殭屍',skin:'#ce9c60',shirt:'#6e5243',armor:'#423232',accent:'#ffbc73',weapon:'knife',hp:162,speed:4.4,damage:23,gap:1.2,aim:.55,scale:1.19,bonus:75},
+    titan:{name:'巨型殭屍',skin:'#e2a1b1',shirt:'#853c53',armor:'#452339',accent:'#ff6481',weapon:'knife',hp:320,speed:5.1,damage:32,gap:1.4,aim:.77,scale:1.48,bonus:275},
+    target:{name:'練習靶',skin:'#bddae5',shirt:'#34526d',armor:'#203040',accent:'#6ddcfd',weapon:'knife',hp:40,speed:0},
     runner:{name:'刀兵殭屍', skin:'#8dc49a', shirt:'#41745c', armor:'#243e35', accent:'#b3ffc6', weapon:'knife', hp:65, speed:6.8},
     gunner:{name:'黃衣槍手', skin:'#dfc88a', shirt:'#e5ad32', armor:'#756030', accent:'#ffdf64', weapon:'rifle', hp:82, speed:5.5, range:42, aim:.67, gap:1.30, damage:12},
     sniper:{name:'狙擊殭屍', skin:'#bca0db', shirt:'#7664ba', armor:'#413c70', accent:'#e6c6ff', weapon:'sniper', hp:59, speed:4.2, range:75, aim:1.25, gap:2.65, damage:24},
     duelist:{name:'競技對手', skin:'#fed3a3', shirt:'#db744e', armor:'#744735', accent:'#ffc785', weapon:'carbine', hp:100, speed:6.3, range:46, aim:.46, gap:.65, damage:16}
 };
+
+const extraZombies={
+    crawler:['伏地殭屍','runner','#a3cf87',53,7.4,{scale:.64,reach:1.9,damage:12}],
+    leaper:['躍襲殭屍','sprinter','#76eea0',72,8.4,{hop:9.1,damage:15}],
+    charger:['衝撞殭屍','brute','#ff984c',105,6.3,{rush:1.95,reach:2.8}],
+    stalker:['游擊殭屍','runner','#9ba3ff',76,8.8,{weave:.63,aim:.18,damage:16}],
+    guard:['護甲殭屍','brute','#87c5fa',113,4.9,{guard:.46}],
+    bloater:['爆裂殭屍','brute','#e4d94d',96,5.5,{blast:4.8,damage:12}],
+    nurse:['治癒殭屍','runner','#6cf6be',82,4.6,{heal:13,damage:8}],
+    regenerant:['再生殭屍','brute','#86cf62',118,5.4,{regen:7}],
+    splitter:['分裂殭屍','runner','#ff86d5',124,6.1,{split:true,reach:2.7}],
+    spitter:['酸液殭屍','gunner','#d5f36d',79,5.8,{range:29,aim:.70,gap:1.05,damage:13}],
+    hunter:['獵手殭屍','gunner','#f3a0ae',87,8.2,{range:36,aim:.40,gap:.66,damage:9,weave:.48}],
+    ravager:['狂暴殭屍','brute','#ff7e66',143,6.5,{rage:true,damage:27}],
+    warden:['鐵衛首領','titan','#99b8e8',270,5.3,{guard:.53,reach:4.1,damage:28}],
+    juggernaut:['裂地首領','titan','#ff926b',295,5.7,{reach:5.4,rush:1.6,damage:35}]
+};
+for(const [id,[name,base,accent,hp,speed,traits]] of Object.entries(extraZombies)) {
+    enemyClasses[id]={...enemyClasses[base],name,accent,hp,speed,skin:accent,shirt:accent,armor:'#28303a',...traits};
+}
+
+const hordes={
+    endless:{name:'無盡圍城',note:'一直打下去，每清完十波召喚 FBI 小隊。',brief:'守住一波又一波的屍潮。每清完十波，FBI 小隊會空降支援。'},
+    rush:{name:'三分鐘急襲',note:'在加快的圍城攻勢中撐滿 3 分鐘。',brief:'屍潮攻勢加快。倒數結束前，活下來就是勝利。'},
+    bosses:{name:'首領連戰',note:'連打五波首領與護衛，擊敗最後一波即通關。',brief:'連闖五波首領。最後一波同時迎戰鐵衛和裂地首領。'}
+};
+const regularZombies=['runner','sprinter','crawler','gunner','leaper','brute','charger','stalker','guard','sniper','bloater','nurse','regenerant','splitter','spitter','hunter','ravager'];
+const bossZombies=['titan','warden','juggernaut'];
+
+function waveRoles(wave,variant) {
+    if(variant==='bosses') {
+        const guards=regularZombies.slice(0,Math.min(regularZombies.length,5+wave*3));
+        return [...(wave===5?['warden','juggernaut']:[bossZombies[(wave-1)%3]]),...Array.from({length:2+wave},(_,i)=>guards[(wave*2+i*3)%guards.length])];
+    }
+    const level=variant==='rush'?wave+3:wave;
+    const pool=regularZombies.slice(0,Math.min(regularZombies.length,2+level*2));
+    const count=Math.min((variant==='rush'?8:5)+wave,23);
+    return Array.from({length:count},(_,i)=> level%5===0 && i===0 ?
+        bossZombies[(Math.floor(level/5)-1)%3] : wave===1 && variant==='endless' && i<4 ?
+        'runner' : pool[(wave*3+i)%pool.length]);
+}
+
+function zombieDeath(enemy) {
+    const spec=enemyClasses[enemy.role];
+    if(spec.blast) {
+        addSparks(enemy.x,1,enemy.z,spec.accent,12);
+        for(const victim of [player,...allies]) {
+            if(Math.hypot(victim.x-enemy.x,victim.z-enemy.z)<spec.blast && squadSight(enemy,victim,spec.blast+1)) {
+                squadDamage(victim,16,enemy);
+            }
+        }
+    }
+    if(spec.split) {
+        let children=0;
+        for(const [dx,dz] of [[-1.4,.7],[1.4,-.7],[.7,1.4],[-.7,-1.4]]) {
+            if(obstructed(enemy.x+dx,0,enemy.z+dz,.72)) continue;
+            if(enemies.length>=25) break;
+            enemies.push(newEnemy(enemy.x+dx,enemy.z+dz,30,8.1,'crawler'));
+            if(++children===2) break;
+        }
+    }
+}
+
+function tickZombieTrait(enemy,spec,distance,visible,dt) {
+    if(spec.regen && enemy.hitFlash<=0) enemy.hp=Math.min(enemy.maxHp,enemy.hp+spec.regen*dt);
+    if(spec.hop && !enemy.lift && !enemy.jumpV && visible && distance>2.5 && distance<9 && !enemy.attack) {
+        enemy.jumpV=spec.hop;
+        enemy.attack=.38;
+    }
+    if(!spec.heal) return;
+    enemy.aura=Math.max(0,(enemy.aura??.6)-dt);
+    if(enemy.aura) return;
+    enemy.aura=1.35;
+    for(const other of enemies) {
+        if(other!==enemy && other.hp<other.maxHp && Math.hypot(other.x-enemy.x,other.z-enemy.z)<7) {
+            other.hp=Math.min(other.maxHp,other.hp+spec.heal);
+            addSparks(other.x,2,other.z,spec.accent,2);
+        }
+    }
+}
 
 function worldBox(x,y,z,w,h,d,color,top,style) {
     return {...cover(x,z,w,d,h,color,top,style),y};
@@ -412,7 +522,50 @@ function field(definition) {
     return {...definition, boxes:[...walls,...layout.map(([x,z,w,d,h,type]) => cover(x,z,w,d,h,...styles[type]))]};
 }
 
+const airfieldMap=field({
+    name:'風沙機場',info:'寬闊跑道、兩座機棚與補給區。可沿燈光跑道拉開距離。',bound:112,spawn:[0,33,0],
+    wall:'#445157',trim:'#8c9d91',crate:'#446e66',crateTop:'#8da982',rail:'#9b7960',highlight:'#f2b36e',
+    sky:['#283e59','#7f9daf','#e8b387'],ground:['#887d64','#655b53','#3a4147'],mark:'#ffc58b90',landscape:'docks',
+    layout:[[-38,-27,28,13,9,'t'],[39,29,29,14,9,'t'],[-24,-55,12,7,4,'c'],[22,61,14,9,4.8,'c'],
+        [-63,-31,7,24,5,'c'],[63,33,7,24,5,'c'],[-66,37,17,7,4.2,'r'],[66,-37,17,7,4.2,'r'],
+        [-28,40,12,6,4,'r'],[28,-40,12,6,4,'c'],[23,15,8,4,2.3,'l'],[-23,-15,8,4,2.3,'l'],
+        [38,-66,13,8,5,'r'],[-38,72,13,8,5,'r'],[62,-78,12,9,6,'t'],[-62,78,12,9,6,'t'],
+        [-79,-4,7,9,4,'l'],[79,4,7,9,4,'l']],
+    groundMarks:[[-10,-94,.48,188],[9.6,-94,.48,188],...Array.from({length:15},(_,i)=>[-.32,-84+i*12,.64,4])]
+});
+
+const battlefrontMap=field({
+    name:'斷潮河谷',info:'三處據點、兩座水閘和一條中央河道。',bound:150,spawn:[0,114,0],
+    wall:'#435359',trim:'#84999b',crate:'#3d7776',crateTop:'#80b4aa',rail:'#9c724d',highlight:'#ffc67f',
+    sky:['#243c5a','#7cb2bd','#ecbc93'],ground:['#758e85','#5c736b','#334952'],mark:'#d5f2d694',landscape:'docks',
+    layout:[
+        [-100,68,20,11,6,'c'],[100,-68,20,11,6,'c'],[-73,55,11,16,5,'r'],[73,-55,11,16,5,'r'],
+        [-112,20,12,25,8,'t'],[112,-20,12,25,8,'t'],[-87,-26,10,8,4.5,'c'],[87,26,10,8,4.5,'c'],
+        [-69,-26,13,7,4,'r'],[69,26,13,7,4,'r'],[-48,13,6,28,5,'r'],[48,-13,6,28,5,'r'],
+        [-52,-65,16,7,5,'c'],[52,65,16,7,5,'c'],[-23,65,25,10,7,'t'],[23,-65,25,10,7,'t'],
+        [21,29,16,9,5,'c'],[-21,-29,16,9,5,'c'],[-13,19,4,8,2.6,'l'],[13,-19,4,8,2.6,'l'],
+        [-20,2,8,4,2.4,'l'],[20,-2,8,4,2.4,'l'],[-34,44,8,11,4,'c'],[34,-44,8,11,4,'c'],
+        [-92,-70,20,11,7,'t'],[92,70,20,11,7,'t'],[-35,-99,14,11,6,'r'],[35,99,14,11,6,'r'],
+        [-77,96,11,16,4.8,'c'],[77,-96,11,16,4.8,'c'],[-61,11,10,3,2.3,'l'],[61,-11,10,3,2.3,'l'],
+        [-133,-58,11,16,6,'r'],[133,58,11,16,6,'r'],[-125,92,10,18,5.8,'c'],[125,-92,10,18,5.8,'c'],
+        [8.8,102,8,3,4.8,'r'],[-8.8,102,8,3,4.8,'r'],[8.8,-102,8,3,4.8,'r'],[-8.8,-102,8,3,4.8,'r'],[-14,91,6,5,2.3,'l'],[14,-91,6,5,2.3,'l']
+    ],
+    groundMarks:[[-142,-16,284,.33],[-142,16,284,.33],[-79,-120,.39,240],[79,-120,.39,240]],
+    zones:[
+        {id:'A',name:'西水閘',x:-77,z:0,radius:12},
+        {id:'B',name:'中央渡口',x:0,z:0,radius:11},
+        {id:'C',name:'東轉運站',x:77,z:0,radius:12}
+    ]
+});
+for(const side of [-1,1]) {
+    battlefrontMap.boxes.push(
+        worldBox(side*36,0,0,3.2,7.2,4,'#475559','#a4b7ab','tower'),
+        worldBox(side*36,6.8,side*8,3.6,.65,19.7,'#516267','#94cad0','beam'),
+        worldBox(side*117,0,0,3.1,8,3.1,'#50646a','#b7c8bf','tower'));
+}
+
 const maps = {
+    airfield:airfieldMap,
     docks:field({
         name:'廢棄貨港', info:'交錯貨櫃、吊車與三條迴轉路線', bound:70, spawn:[0,38,0],
         wall:'#455761', trim:'#809b9d', crate:'#348780', crateTop:'#72c0ad', rail:'#8a6645',
@@ -455,157 +608,159 @@ const maps = {
     })
 };
 
-const arenaMap = field({
-    name:'峽谷對決', bound:37, spawn:[-6,29,0], wall:'#5a594f', trim:'#a88b69',
-    crate:'#39877a', crateTop:'#77baa0', rail:'#9c714e',
-    sky:['#243d53','#719e9f','#e1cbb0'], ground:['#98a08b','#646f61','#394d49'], mark:'#dbe7a980', landscape:'canyon',
-    layout:[[-16,19,11,5,5.4,'c'],[16,-19,11,5,5.4,'c'],[21,16,5,11,5,'r'],[-21,-16,5,11,5,'r'],
-        [-6,11,5,4,2.1,'l'],[6,-11,5,4,2.1,'l'],[-12,-2,4,8,4.7,'r'],[12,2,4,8,4.7,'r'],
-        [0,0,6,4,4.7,'t'],[-27,4,6,9,3.5,'c'],[27,-4,6,9,3.5,'c'],[-4,-23,6,4,2.3,'l'],[4,23,6,4,2.3,'l']]
-});
-
 const PK_RULES=Object.freeze({prep:10000,grace:2200,round:65000});
+const modes=['frontline','duel','survival','training'];
 
 function buildArena(spec) {
     const map=field(spec);
-    const modules=[];
-    const add=(x,y,z,w,h,d,color,top,style)=>modules.push(worldBox(x,y,z,w,h,d,color,top,style));
-    const lit=spec.highlight;
-    const plate=spec.crateTop;
-    const dark=spec.wall;
-    const bright=spec.trim;
-    for(const direction of [-1,1]) {
-        const z=direction*spec.home;
-        const x=direction*spec.lane;
-        add(x,0,z-direction*7,19,5.8,2.3,dark,bright,'blast');
-        add(x-9.5,0,z+direction*.5,1.6,4.3,12,dark,bright,'blast');
-        add(x+9.5,0,z+direction*.5,1.6,4.3,12,dark,bright,'blast');
-        add(x,5.8,z-direction*7,19.2,.28,2.8,lit,plate);
+    const decor=[], ladders=[], pads=[], rests=[];
+    const solid=(x,y,z,w,h,d,style,color=spec.wall,top=spec.trim)=>{
+        const box=worldBox(x,y,z,w,h,d,color,top,style);
+        map.boxes.push(box);
+        return box;
+    };
+    const prop=(x,y,z,w,h,d,color,top)=>
+        decor.push(worldBox(x,y,z,w,h,d,color,top));
+    const deck=(x,z,w,d,top)=>solid(x,top-.36,z,w,.36,d,'beam',spec.rail,spec.highlight);
+    function ladder(x,z,top,dx,dz) {
+        ladders.push({x,z,top,dx,dz,endX:x+dx*2.35,endZ:z+dz*2.35});
+        const faceX=x+dx*.69, faceZ=z+dz*.69;
+        const rail='#353c46', rung='#ffce7d';
         for(const side of [-1,1]) {
-            add(x+side*9.6,0,z+direction*6,2.2,5.9,2.0,spec.crate,plate,'tower');
-            add(x+side*9.6,5.9,z+direction*6,1.12,.55,1.12,lit,plate);
+            prop(faceX-dz*side*.62,0,faceZ+dx*side*.62,.14,top+.52,.14,rail,rung);
         }
-        add(x,5.1,z+direction*6,19.5,.70,1.4,dark,bright,'beam');
+        for(let y=.32;y<top+.48;y+=.37) {
+            prop(faceX,y,faceZ,dx ? .16 : 1.25,.095,dz ? .16 : 1.25,rung,'#fff0b1');
+        }
+        prop(x,.012,z,1.8,.036,1.8,'#84532c',rung);
     }
-    const decor=[];
-    const prop=(...args)=>decor.push(worldBox(...args));
-    spec.signature({add,prop,lit,plate,dark,bright});
-    map.boxes.push(...modules);
-    return {...map,decor,groundMarks:spec.marks,accent:lit};
+    function pad(x,z,dx,dz,carry=12) {
+        pads.push({x,z,dx,dz,carry});
+        solid(x,0,z,3.4,.14,3.4,'beam','#193644','#83fff0');
+        prop(x,.143,z,2.43,.036,2.43,'#287e7f','#46e2bf');
+        for(let i=0;i<3;i++) {
+            const ox=x+dx*(i-1)*.55, oz=z+dz*(i-1)*.55;
+            prop(ox,.183,oz,dx?.24:1.55,.035,dz?.24:1.55,'#d6fff3','#e9fffa');
+        }
+        const edge=dx||dz;
+        prop(x+dx*.7,.22,z+dz*.7,dx?.19:.44,.044,dz?.19:.44,edge?'#153238':'#9ffff2','#153238');
+    }
+    function rest(x,z,top,yaw) {
+        const alongX=Math.abs(Math.cos(yaw))>.5;
+        solid(x,top,z,alongX?3.25:.48,1.32,alongX?.48:3.25,'beam',spec.rail,spec.trim);
+        prop(x,top+1.32,z,alongX?3.30:.52,.08,alongX?.52:3.30,spec.highlight,'#ffe4a8');
+        rests.push({x:x-Math.sin(yaw)*1.18,z:z+Math.cos(yaw)*1.18,top,yaw});
+    }
+    function stairs(x,z,dx,dz,w,n,rise=.42) {
+        for(let i=1;i<=n;i++) {
+            const height=i*rise;
+            solid(x+dx*(i-1)*1.3,0,z+dz*(i-1)*1.3,dx?1.3:w,height,dz?1.3:w,'stone',spec.wall,spec.crateTop).step=true;
+        }
+    }
+    spec.landmark({solid,prop,deck,ladder,pad,rest,stairs});
+    return {...map,decor,ladders,pads,rests,groundMarks:spec.marks,accent:spec.highlight};
 }
 
 const pkMaps={
     harbor:buildArena({
-        name:'潮汐貨港',info:'橘色門式吊車、雙排貨櫃與港邊裝卸線。',bound:54,home:41,lane:9,spawn:[9,41,0],
+        name:'貨港吊臂',info:'三條貨櫃通道。從兩側梯子爬上裝卸台，可以瞄住中路出口。',bound:45,home:35,lane:8,spawn:[8,35,0],
         wall:'#344954',trim:'#8db8b1',crate:'#216b6d',crateTop:'#78bcb2',rail:'#8c6642',highlight:'#ffb566',
         sky:['#182f4e','#6598ad','#efbb7d'],ground:['#7e9890','#4c6264','#2d434c'],mark:'#d9f2c48e',landscape:'docks',
-        layout:[[-28,-23,8,15,5,'c'],[28,23,8,15,5,'c'],[4,-25,11,4.8,4.3,'c'],[-4,25,11,4.8,4.3,'c'],
-            [-21,23,7,7,2.1,'l'],[21,-23,7,7,2.1,'l'],[-34,6,7,17,5.6,'c'],[34,-6,7,17,5.6,'c'],
-            [0,0,16,6,6.4,'c'],[14,10,6,4,3.6,'r'],[-14,-10,6,4,3.6,'r'],
-            [-25,-5,5,7,2,'l'],[25,5,5,7,2,'l'],[-40,26,9,11,4.7,'r'],[40,-26,9,11,4.7,'r'],
-            [24,36,7,4,2,'l'],[-24,-36,7,4,2,'l']],
-        marks:[[-40,-32,.43,64],[40,-32,.43,64],[-5,-18,10,.38],[-5,18,10,.38]],
-        signature({add,prop,lit,dark,bright}) {
+        layout:[[-11,-15,5,22,4.4,'c'],[11,15,5,22,4.4,'c'],[-11,12,5,12,4.8,'c'],[11,-12,5,12,4.8,'c'],
+            [-27,-11,6,16,3.7,'c'],[27,11,6,16,3.7,'c'],[0,11,5,3,2,'l'],[0,-11,5,3,2,'l'],
+            [8,28,9,2.5,4,'c'],[-8,-28,9,2.5,4,'c'],[-36,25,5,8,4,'r'],[36,-25,5,8,4,'r']],
+        marks:[[-30,-29,.32,58],[30,-29,.32,58],[-4,-29,.2,58],[4,-29,.2,58]],
+        landmark({solid,prop,deck,ladder,rest}) {
             for(const s of [-1,1]) {
-                add(s*19,0,s*9,3,13.5,4,'#aa653c',lit,'rail');
-                add(s*43,0,s*9,3,13.5,4,'#aa653c',lit,'rail');
-                add(s*31,12.5,s*9,27,1.1,3,'#b67443',lit,'beam');
-                prop(s*30,13.6,s*9,14,1.8,4,dark,bright,'tower');
-                prop(s*32,7.7,s*9,.16,5.0,.16,'#d9c190',lit);
-                prop(s*32,6.8,s*9,3.4,.75,1.25,'#b98151',lit,'beam');
-                for(let i=0;i<4;i++) prop(s*49,0,s*11+i*6,.67,1.1,.67,'#86734a',lit);
+                deck(s*22,s*17,9,10,4.05);
+                solid(s*25.6,0,s*17,1.1,3.72,6,'rail','#af6c36','#ffc27c');
+                solid(s*18.6,0,s*17,1.1,3.72,6,'rail','#af6c36','#ffc27c');
+                ladder(s*22,s*22.95,4.05,0,-s);
+                rest(s*22,s*12.6,4.05,s===1?0:Math.PI);
+                prop(s*26,4.05,s*18,.9,6.8,1.2,'#a65c32','#f7b76d');
+                prop(s*21,10.6,s*18,11,.65,1.4,'#b8753e','#ffce89');
+                prop(s*17,6.7,s*18,.13,3.9,.13,'#b5a889','#f9e2a7');
             }
         }
     }),
     aurora:buildArena({
-        name:'極光觀測站',info:'高架觀測艙與冰牆，兩側有長距離射線。',bound:61,home:47,lane:11,spawn:[11,47,0],
+        name:'極光雪橋',info:'上層是可架槍的觀測橋，下層可從橋底穿過。兩端都有梯子。',bound:43,home:34,lane:7,spawn:[7,34,0],
         wall:'#446983',trim:'#a6cadf',crate:'#537e9e',crateTop:'#adf0ef',rail:'#638ca7',ice:'#d5f4ff',highlight:'#9cfff4',
         sky:['#182b5b','#6588b7','#cde4f0'],ground:['#becdda','#829daf','#526c8a'],mark:'#efffffaa',landscape:'frost',
-        layout:[[-31,25,8,18,6.3,'i'],[31,-25,8,18,6.3,'i'],[27,27,12,7,4.0,'c'],[-27,-27,12,7,4.0,'c'],
-            [-10,24,5,6,2.2,'l'],[10,-24,5,6,2.2,'l'],[-40,-12,6,18,6.5,'i'],[40,12,6,18,6.5,'i'],
-            [-19,-5,8,5,4.1,'r'],[19,5,8,5,4.1,'r'],[-35,4,7,6,2.2,'l'],[35,-4,7,6,2.2,'l'],
-            [5,12,6,9,3.3,'c'],[-5,-12,6,9,3.3,'c'],[23,-38,8,7,4,'i'],[-23,38,8,7,4,'i']],
-        marks:[[-10,-30,.32,60],[10,-30,.32,60],[-37,0,74,.24],[-29,-19,6,.33],[23,19,6,.33]],
-        signature({add,prop,lit,dark,bright}) {
-            add(-7.7,0,0,5.9,11.1,9.3,dark,bright,'tower');
-            add(7.7,0,0,5.9,11.1,9.3,dark,bright,'tower');
-            add(0,8.2,0,19,3.6,7.3,'#4e8198',lit,'glass');
-            prop(0,12.4,0,13,.72,2.4,'#436984',lit,'beam');
+        layout:[[-25,-15,5,16,4.7,'i'],[25,15,5,16,4.7,'i'],[7,27,9,3,3.4,'i'],[-7,-27,9,3,3.4,'i'],
+            [-12,17,4,8,2.3,'i'],[12,-17,4,8,2.3,'i'],[31,-8,4,12,4.2,'i'],[-31,8,4,12,4.2,'i']],
+        marks:[[-22,-28,.28,56],[22,-28,.28,56],[-23,0,46,.26]],
+        landmark({solid,prop,deck,ladder,rest}) {
+            deck(0,0,27,7.4,3.9);
             for(const s of [-1,1]) {
-                prop(s*6,11.7,0,.32,5.9,.32,bright,lit);
-                prop(s*6,17.4,0,.7,.42,.7,lit,'#f4fff4');
-                prop(s*51,0,s*14,2.3,15,2.3,dark,bright,'tower');
-                for(let k=0;k<4;k++) prop(s*(49+k*2.4),13.1,s*14,1.8,.26,5.9,'#385f81',lit,'glass');
+                solid(s*10.4,0,0,1.35,3.58,2.4,'tower');
+                solid(0,3.9,s*3.52,7.2,1.48,.34,'glass','#587f96','#b7eff2');
+                ladder(s*14.45,0,3.9,-s,0);
+                rest(s*7.9,s*3.43,3.9,s===1?Math.PI:0);
+                prop(s*17,0,s*7,1.5,6.5,1.5,'#4d7184','#9cfff4');
+                prop(s*17,6.5,s*7,.65,.55,.65,'#78bad0','#dcffff');
             }
         }
     }),
     forge:buildArena({
-        name:'熾岩工廠',info:'高爐、冷卻管與迴轉近巷，適合短距離埋伏。',bound:57,home:44,lane:8,spawn:[8,44,0],
+        name:'熔爐迴廊',info:'中央是 S 形短巷。踩側門的彈跳板，可以切到熔爐上方的短棧道。',bound:35,home:26,lane:7,spawn:[7,26,0],
         wall:'#533d43',trim:'#cc8b63',crate:'#88503e',crateTop:'#dca571',rail:'#684942',highlight:'#ff8c52',
         sky:['#252134','#805158','#ffc088'],ground:['#926d62','#66474b','#3c2938'],mark:'#ffb575a4',landscape:'mine',
-        layout:[[-19,-31,7,13,5.4,'r'],[19,31,7,13,5.4,'r'],[-28,24,14,6,5,'c'],[28,-24,14,6,5,'c'],
-            [-7,16,15,5,5,'r'],[7,-16,15,5,5,'r'],[-30,-9,7,16,7,'r'],[30,9,7,16,7,'r'],
-            [-12,-4,6,5,2.1,'l'],[12,4,6,5,2.1,'l'],[0,0,6.4,7,5.4,'t'],[42,-2,6,8,3.9,'c'],[-42,2,6,8,3.9,'c'],
-            [-44,-30,9,11,5.8,'r'],[44,30,9,11,5.8,'r'],[-22,37,6,5,2.1,'l'],[22,-37,6,5,2.1,'l']],
-        marks:[[-33,-39,1.55,78],[31.5,-39,1.55,78],[-25,-1.7,50,.21],[-25,1.7,50,.21]],
-        signature({add,prop,lit,dark,bright}) {
+        layout:[[7,20,9,2.6,4,'r'],[-7,-20,9,2.6,4,'r'],[-6,11,18,3.2,4.3,'r'],[6,-11,18,3.2,4.3,'r'],
+            [3,2,12,3.3,4.3,'r'],[-24,7,3,13,5,'r'],[24,-7,3,13,5,'r'],[-20,25,8,3,3.4,'c'],[20,-25,8,3,3.4,'c'],
+            [-15,-2,3,3,2.1,'l'],[15,2,3,3,2.1,'l']],
+        marks:[[-20,-24,.5,48],[19.5,-24,.5,48],[-13,-.7,26,.3]],
+        landmark({solid,prop,deck,pad,rest}) {
             for(const s of [-1,1]) {
-                const x=s*19,z=s*10;
-                add(x,0,z,7.6,10,8.4,dark,bright,'furnace');
-                add(x,10,z,5,4,5,'#694949',lit,'furnace');
-                add(x,14,z,2.6,5.3,2.6,'#7c514a',lit,'beam');
-                prop(x,19.33,z,3.1,.28,3.1,lit,'#ffd58e');
-                prop(x+s*7,8.6,z,13,1.5,2.8,'#79544b',bright,'beam');
-                for(let k=0;k<5;k++) prop(x+s*(3.5+k*1.65),8.49,z,.22,1.8,3.12,lit,bright);
-                prop(s*36,.03,s*28,3.4,.06,9,lit,'#ffd18b');
+                deck(s*21,s*8,6.3,10,3.35);
+                solid(s*22.8,0,s*7.5,1.3,3.03,4.1,'furnace');
+                pad(s*21,s*18,0,-s,12);
+                rest(s*21,s*3.55,3.35,s===1?0:Math.PI);
+                prop(s*27,0,s*17,3,8.8,3,'#864c3c','#ffa965');
+                prop(s*27,8.8,s*17,3.3,.42,3.3,'#ac6943','#ffdc91');
             }
         }
     }),
     canopy:buildArena({
-        name:'翡翠遺跡',info:'苔石拱門、階壇與樹蔭迴廊，路線交錯。',bound:53,home:40,lane:10,spawn:[10,40,0],
+        name:'翡翠階壇',info:'沿寬石階上到雙平台，迴廊繞過中央斷牆。下層側巷能避開高台射線。',bound:39,home:30,lane:7,spawn:[7,30,0],
         wall:'#46584f',trim:'#a5a986',crate:'#6b7760',crateTop:'#b8c694',rail:'#6b7755',highlight:'#c9e79c',
         sky:['#224440','#7caf8e','#f4d6a2'],ground:['#a0ac81','#657952','#3a5847'],mark:'#eff2ba73',landscape:'canopy',
-        layout:[[-30,-21,8,18,5.6,'r'],[30,21,8,18,5.6,'r'],[-17,17,12,5,4.4,'r'],[17,-17,12,5,4.4,'r'],
-            [18,27,5,7,2.2,'l'],[-18,-27,5,7,2.2,'l'],[8,10,7,8,5.9,'t'],[-8,-10,7,8,5.9,'t'],
-            [27,2,6,10,4.4,'r'],[-27,-2,6,10,4.4,'r'],[0,0,8,8,3.8,'r'],
-            [35,-23,8,9,5.2,'r'],[-35,23,8,9,5.2,'r'],[-9,27,6,4,2,'l'],[9,-27,6,4,2,'l']],
-        marks:[[-21,-25,.2,50],[21,-25,.2,50],[-21,-25,42,.25],[-21,25,42,.25]],
-        signature({add,prop,lit,dark,bright}) {
+        layout:[[7,24.5,10,2.6,3.8,'r'],[-7,-24.5,10,2.6,3.8,'r'],[-15,0,17,2.4,4.1,'r'],[15,0,17,2.4,4.1,'r'],
+            [-23,16,3.2,12,4.1,'r'],[23,-16,3.2,12,4.1,'r'],[-31,-11,4,14,3.5,'r'],[31,11,4,14,3.5,'r'],
+            [22,15,7,5,2.4,'l'],[-22,-15,7,5,2.4,'l']],
+        marks:[[-27,-24,.24,48],[27,-24,.24,48],[-26,-20,52,.24],[-26,20,52,.24]],
+        landmark({solid,prop,rest,stairs}) {
             for(const s of [-1,1]) {
-                const x=s*19,z=s*8;
-                add(x-4,0,z,2.8,7,3.6,dark,bright,'ruin');
-                add(x+4,0,z,2.8,7,3.6,dark,bright,'ruin');
-                add(x,6.7,z,11.3,1.55,3.9,'#778461','#bac69a','ruin');
-                add(x,8.25,z,6.4,1.32,2.6,'#6c7d54',lit,'ruin');
-                prop(x,9.56,z,2.3,.54,2.3,lit,'#e2f2b2');
-                add(s*45,0,s*11,2.1,10,2.1,'#615340','#a38d69','ruin');
-                for(let layer=0;layer<3;layer++) {
-                    prop(s*45,8+layer*1.65,s*11,8.8-layer*1.8,2.2,8.8-layer*1.42,'#4f7553','#a2c275','leaves');
-                }
-                for(let k=0;k<3;k++) add(s*35,0,s*34+k*2.8,5.2,.32+k*.34,2.8,'#758568',bright,'ruin');
+                stairs(s*9,s*17,0,-s,6,7);
+                solid(s*9,0,s*4.8,9,3.08,7.6,'ruin').stairLanding=true;
+                rest(s*9,s*2.3,3.08,s===1?0:Math.PI);
+                solid(s*28,0,s*2,1.6,5.8,1.6,'ruin');
+                solid(s*34,0,s*2,1.6,5.8,1.6,'ruin');
+                solid(s*31,5.35,s*2,8.3,1.35,2.2,'ruin');
+                prop(s*31,6.8,s*2,2.6,.46,1.7,'#668449','#ccf2a1');
             }
         }
     }),
     skyline:buildArena({
-        name:'霓虹天台',info:'通風設備、發光天橋與寬窄交錯的屋頂通道。',bound:64,home:50,lane:13,spawn:[13,50,0],
+        name:'霓虹越頂',info:'掩體之上架著十字天橋。從兩端彈上橋，或由外側梯子換邊攻上平台。',bound:46,home:35,lane:9,spawn:[9,35,0],
         wall:'#303856',trim:'#777aaf',crate:'#594c88',crateTop:'#bb9ee9',rail:'#3b5276',highlight:'#cb9aff',
         sky:['#0e173a','#3e4b84','#a479bd'],ground:['#8292aa','#4e5c80','#2c3657'],mark:'#c4acff9e',landscape:'skyline',
-        layout:[[-38,-24,8,16,5.5,'t'],[38,24,8,16,5.5,'t'],[-27,35,12,6,4.7,'c'],[27,-35,12,6,4.7,'c'],
-            [6,-31,8,6,2,'l'],[-6,31,8,6,2,'l'],[-17,22,5,10,3.8,'r'],[17,-22,5,10,3.8,'r'],
-            [-23,-6,10,8,4.6,'c'],[23,6,10,8,4.6,'c'],[4,14,8,6,5.4,'t'],[-4,-14,8,6,5.4,'t'],
-            [-43,1,5,13,5.2,'r'],[43,-1,5,13,5.2,'r'],[-31,-41,6,6,2.2,'l'],[31,41,6,6,2.2,'l']],
-        marks:[[-52,-40,.34,80],[52,-40,.34,80],[-14,-19,28,.27],[-14,19,28,.27],[-3,-3,6,.26],[-3,3,6,.26]],
-        signature({add,prop,lit,dark,bright}) {
+        layout:[[9,28,9,2.4,4,'r'],[-9,-28,9,2.4,4,'r'],[-16,-17,5,11,4.5,'t'],[16,17,5,11,4.5,'t'],
+            [30,-11,6,14,3.7,'c'],[-30,11,6,14,3.7,'c'],[34,20,9,5,4.3,'r'],[-34,-20,9,5,4.3,'r'],
+            [13,-5,3,7,2.2,'l'],[-13,5,3,7,2.2,'l']],
+        marks:[[-37,-27,.3,54],[37,-27,.3,54],[-5,-26,.2,52],[5,-26,.2,52]],
+        landmark({solid,prop,deck,ladder,pad,rest}) {
+            deck(0,0,29,7.2,4.2);
+            deck(0,0,7.2,22,4.2);
             for(const s of [-1,1]) {
-                add(s*10,0,0,4.8,10,5.4,dark,bright,'tower');
-                add(s*47,0,s*18,8,7.3,8,'#39496d',bright,'vent');
-                add(s*47,7.3,s*18,5,1.2,5.2,'#5d6193',lit,'vent');
-                prop(s*47,8.5,s*18,.23,6,.26,bright,lit);
-                prop(s*47,14.5,s*18,.62,.35,.62,lit,'#ffffff');
+                solid(s*10,0,0,1.35,3.86,2,'tower');
+                pad(0,s*17,0,-s,13.2);
+                ladder(s*15.45,0,4.2,-s,0);
+                rest(s*2,s*9,4.2,s===1?Math.PI:0);
+                prop(s*14.1,4.2,s*2.8,.65,4.1,.65,'#61508b','#d99fff');
+                prop(s*14.1,8.3,s*2.8,1,.24,1,'#a997fa','#e0d2ff');
             }
-            add(0,7.0,0,25,2.3,5.6,'#574e87',lit,'glass');
-            prop(0,9.4,0,18,.20,2.6,'#77a7d9',lit,'beam');
-            prop(0,.03,0,13,.04,6,'#765ba9','#906fc8');
+            solid(0,4.18,0,1.7,1.85,1.7,'vent','#635788','#a595cf');
         }
     })
 };
@@ -625,9 +780,16 @@ function packKit(kit) {
 
 function unpackKit(kit) {
     const fallback=kits.balanced;
-    const guns=['a','b','c','d'].map((key,i)=>slots[i].options.includes(kit?.[key])?kit[key]:fallback.guns[i]);
+    const guns=['a','b','c','d'].map((key,index)=>{
+        const id=kit?.[key];
+        return slots[index].options.includes(id) && !gunLibrary[id]?.localOnly ? id : fallback.guns[index];
+    });
     const mods=['m0','m1','m2'].map((key,i)=>Object.hasOwn(modifications,kit?.[key])?kit[key]:fallback.mods[i]);
     return {guns,mods};
+}
+
+function onlineKit(kit) {
+    return {guns:kit.guns.map((id,index)=>gunLibrary[id]?.localOnly ? kits.balanced.guns[index] : id),mods:[...kit.mods]};
 }
 
 function weaponsFromKit(kit) {
@@ -636,11 +798,15 @@ function weaponsFromKit(kit) {
     }));
 }
 
-const classicMap = {...arenaMap, name:'經典峽谷', boxes:canyonCover, bound:25, spawn:[-4.3,22.5,-.24], landscape:'classic'};
+const trainingMap = {...maps.docks, name:'射擊靶場', info:'四條靶線可配置遠、近與橫移目標。', boxes:maps.docks.boxes.filter(box=>box.style==='wall'),
+    spawn:[0,19,0], groundMarks:[[-11,14,22,.22],[-11,4,22,.18],[-11,-3,22,.18],[-11,-12,22,.18],
+        [-6.12,-21,.24,35],[5.88,-21,.24,35],[-.08,-21,.16,35]]};
 
 function pickMap(mode) {
     if (mode==='survival') return maps[state.mapID];
-    return mode==='classic' ? classicMap : chosenArena(state.pkMap);
+    if (mode==='frontline') return battlefrontMap;
+    if (mode==='training') return trainingMap;
+    return chosenArena(state.pkMap);
 }
 
 let savedKit = {guns:[...kits.balanced.guns],mods:[...kits.balanced.mods]};
@@ -648,6 +814,11 @@ try {
     const read = JSON.parse(localStorage.getItem('blockman_arsenal_loadout') || 'null');
     if (read && slots.every((slot,i)=>slot.options.includes(read.guns?.[i])) &&
         [0,1,2].every(i=>Object.hasOwn(modifications,read.mods?.[i]))) savedKit = read;
+} catch {}
+let savedOnlineKit = null;
+try {
+    const read = JSON.parse(localStorage.getItem('blockman_online_loadout_v1') || 'null');
+    if (read) savedOnlineKit=unpackKit(read);
 } catch {}
 let draft = null;
 let briefDeadline = 0;
@@ -667,21 +838,138 @@ function buttonOption(label, action) {
     return button;
 }
 
-function updateMenuOptions() {
-    const isMenu = state.screen === 'menu';
-    el('options').hidden = !isMenu || state.mode==='classic';
-    el('difficulty-controls').hidden = state.mode !== 'duel';
-    el('pk-map-controls').hidden=state.mode!=='duel';
-    el('pk-map-help').textContent=chosenArena(state.pkMap).info;
-    [...el('pk-map-options').children].forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.map===state.pkMap)));
-    el('map-controls').hidden = state.mode !== 'survival';
-    el('configure-btn').hidden = !isMenu || state.mode !== 'survival';
-    el('difficulty-help').textContent = botProfiles[state.difficulty].text;
-    el('map-help').textContent = maps[state.mapID].info;
-    [...el('difficulty-options').children].forEach((button,i)=>button.setAttribute('aria-pressed',String(i===state.difficulty)));
-    [...el('map-options').children].forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.map===state.mapID)));
+let previewedMap = null;
+
+function drawCommandMap() {
+    const preview=el('command-map-preview');
+    const ratio=Math.min(window.devicePixelRatio || 1,2);
+    const width=preview.clientWidth, height=preview.clientHeight;
+    const pixelsWide=Math.round(width*ratio), pixelsHigh=Math.round(height*ratio);
+    if(!width || !height || (previewedMap===activeMap && preview.width===pixelsWide && preview.height===pixelsHigh)) return;
+    preview.width=pixelsWide;
+    preview.height=pixelsHigh;
+    previewedMap=activeMap;
+    const ctx=preview.getContext('2d');
+    ctx.scale(ratio,ratio);
+    const bound=activeMap.bound;
+    const depth=height-20, across=Math.min(width-32,depth*1.75);
+    const sx=across/(bound*2), sz=depth/(bound*2);
+    const x=position=>width/2+position*sx;
+    const z=position=>height/2+position*sz;
+
+    ctx.fillStyle='#101e26';
+    ctx.fillRect(0,0,width,height);
+    ctx.fillStyle='#193039';
+    ctx.fillRect(x(-bound),z(-bound),across,depth);
+    ctx.strokeStyle='#b8d2d329';
+    ctx.strokeRect(x(-bound),z(-bound),across,depth);
+    ctx.strokeStyle='#9cced31c';
+    ctx.beginPath();
+    for(let i=-3;i<=3;i++) {
+        const step=i*bound/4;
+        ctx.moveTo(x(-bound),z(step));
+        ctx.lineTo(x(bound),z(step));
+        ctx.moveTo(x(step),z(-bound));
+        ctx.lineTo(x(step),z(bound));
+    }
+    ctx.stroke();
+    if(activeMap===battlefrontMap) {
+        ctx.fillStyle='#39627b80';
+        ctx.fillRect(x(-bound),z(-16),across,32*sz);
+    }
+    ctx.fillStyle='#9dcacb55';
+    for(const [left,top,w,d] of activeMap.groundMarks || []) {
+        ctx.fillRect(x(left),z(top),Math.max(.7,w*sx),Math.max(.7,d*sz));
+    }
+    for(const box of activeMap.boxes) {
+        if(box.style==='wall') continue;
+        ctx.fillStyle=box.y>1?'#8eaeb7':box.style==='cargo'?'#4f858b':'#576e7c';
+        ctx.fillRect(x(box.x-box.w/2),z(box.z-box.d/2),Math.max(1,box.w*sx),Math.max(1,box.d*sz));
+    }
+    for(const [markers,color] of [[activeMap.ladders,'#ffd381'],[activeMap.pads,'#6fffe6'],[activeMap.rests,'#f5bbee']]) {
+        ctx.fillStyle=color;
+        for(const marker of markers || []) ctx.fillRect(x(marker.x)-2,z(marker.z)-2,4,4);
+    }
+    ctx.textAlign='center';
+    ctx.textBaseline='middle';
+    ctx.font='700 11px system-ui';
+    for(const zone of activeMap.zones || []) {
+        ctx.beginPath();
+        ctx.arc(x(zone.x),z(zone.z),9,0,Math.PI*2);
+        ctx.fillStyle='#193c3c';
+        ctx.fill();
+        ctx.strokeStyle='#98e8d8';
+        ctx.stroke();
+        ctx.fillStyle='#e3fff5';
+        ctx.fillText(zone.id,x(zone.x),z(zone.z));
+    }
+    const [spawnX,spawnZ]=activeMap.spawn;
+    ctx.fillStyle='#9aebe3';
+    ctx.beginPath();
+    ctx.arc(x(spawnX),z(spawnZ),3.5,0,Math.PI*2);
+    ctx.fill();
 }
 
+function updateCommandSelection() {
+    const variant={
+        survival:hordes[state.horde].name,
+        frontline:'全面戰場',
+        training:drills[state.drill].name,
+        duel:'五境對決・'+difficulty[state.difficulty].name
+    };
+    const briefs={
+        survival:hordes[state.horde].brief,
+        frontline:'和隊友奪下 A、B、C 據點，耗盡紅隊兵力。',
+        training:'60 秒擊倒 12 靶，練習甩槍、跟瞄和控制後座。',
+        duel:'先拿下五回合。時間到仍同血量，就在決勝區一較高下。'
+    };
+    el('menu-description').textContent=briefs[state.mode];
+    el('command-variant').textContent=variant[state.mode];
+    el('command-deploy-map').textContent=activeMap.name;
+    el('command-map-name').textContent=activeMap.name;
+    el('command-map-detail').textContent=activeMap.info;
+    const size=activeMap.bound*2;
+    el('command-map-size').textContent=size+' × '+size;
+    el('command-map-preview').setAttribute('aria-label',activeMap.name+'俯視圖');
+    const key=el('command-map-key');
+    for(const item of key.children) item.hidden=!activeMap[item.dataset.feature]?.length;
+    key.hidden=[...key.children].every(item=>item.hidden);
+    el('configure-btn').title='目前主武器　'+gunLibrary[savedKit.guns[0]].name;
+    drawCommandMap();
+}
+
+window.addEventListener('resize',()=>{
+    if(state.screen==='menu') drawCommandMap();
+});
+
+function updateMenuOptions() {
+    const isMenu = state.screen === 'menu';
+    el('command-config').hidden=!isMenu;
+    el('options').hidden = !isMenu || state.mode==='frontline';
+    el('drill-controls').hidden=state.mode!=='training';
+    el('drill-help').textContent=drills[state.drill].note;
+    for(const button of el('drill-options').children) {
+        button.setAttribute('aria-pressed',String(button.dataset.drill===state.drill));
+    }
+    el('difficulty-controls').hidden = state.mode !== 'duel';
+    el('pk-map-controls').hidden=state.mode!=='duel';
+    [...el('pk-map-options').children].forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.map===state.pkMap)));
+    el('map-controls').hidden = state.mode !== 'survival';
+    el('horde-controls').hidden=state.mode!=='survival';
+    el('horde-help').textContent=hordes[state.horde].note;
+    for(const button of el('horde-options').children) button.setAttribute('aria-pressed',String(button.dataset.horde===state.horde));
+    el('configure-btn').hidden = !isMenu;
+    el('difficulty-help').textContent = botProfiles[state.difficulty].text;
+    [...el('difficulty-options').children].forEach((button,i)=>button.setAttribute('aria-pressed',String(i===state.difficulty)));
+    [...el('map-options').children].forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.map===state.mapID)));
+    if(isMenu) updateCommandSelection();
+}
+
+for(const [id,mode] of Object.entries(hordes)) {
+    const button=buttonOption(mode.name,()=>{state.horde=id;updateMenuOptions();});
+    button.dataset.horde=id;
+    el('horde-options').append(button);
+}
 difficulty.forEach((level,index)=> {
     el('difficulty-options').append(buttonOption(level.name,()=>{
         state.difficulty=index;
@@ -791,7 +1079,12 @@ function setBriefLocked(locked) {
 function openBriefing(timed,remote=null) {
     onlineBrief=remote;
     setBriefLocked(false);
-    draft={guns:[...savedKit.guns],mods:[...savedKit.mods]};
+    draft=remote ? onlineKit(savedOnlineKit || savedKit) : {guns:[...savedKit.guns],mods:[...savedKit.mods]};
+    for(let index=0;index<3;index++) {
+        for(const option of el(`slot-${index}`).options) {
+            option.hidden=option.disabled=Boolean(remote && gunLibrary[option.value].localOnly);
+        }
+    }
     state.screen=timed?'briefing':'editor';
     state.paused=false;
     briefDeadline=timed ? (remote ? remote.deadline() : performance.now()+PK_RULES.prep) : 0;
@@ -808,8 +1101,16 @@ function openBriefing(timed,remote=null) {
     el('brief-confirm').focus({preventScroll:true});
 }
 function rememberDraft() {
-    savedKit={guns:[...draft.guns],mods:[...draft.mods]};
-    try {localStorage.setItem('blockman_arsenal_loadout',JSON.stringify(savedKit));} catch {}
+    const selected={guns:[...draft.guns],mods:[...draft.mods]};
+    try {
+        if (onlineBrief) {
+            savedOnlineKit=selected;
+            localStorage.setItem('blockman_online_loadout_v1',JSON.stringify(packKit(selected)));
+        } else {
+            savedKit=selected;
+            localStorage.setItem('blockman_arsenal_loadout',JSON.stringify(selected));
+        }
+    } catch {}
 }
 function closeBriefing(confirmed,userGesture=false) {
     if(!['briefing','editor'].includes(state.screen)) return;
@@ -859,13 +1160,12 @@ function tickBriefing(now) {
     }
 }
 function equipMatchKit(assigned=null) {
-    const custom=state.mode!=='classic';
     const kit=assigned || savedKit;
-    const options=custom ? weaponsFromKit(kit) : legacyWeaponSpecs.map(gun=>({...gun}));
-    selectedGadget=custom ? {...gadgets[kit.guns[3]],id:kit.guns[3],gadget:true,model:'gadget',automatic:false,zoomFov:70} : null;
-    if(selectedGadget) options.push(selectedGadget);
+    const options=weaponsFromKit(kit);
+    selectedGadget={...gadgets[kit.guns[3]],id:kit.guns[3],gadget:true,model:'gadget',automatic:false,zoomFov:70};
+    options.push(selectedGadget);
     weapons.splice(0,weapons.length,...options);
-    gadgetCharges=custom?1:0;
+    gadgetCharges=1;
     for(let i=0;i<4;i++) {
         const button=el(`w-${i}`);
         button.hidden=i>=options.length;
@@ -1033,13 +1333,28 @@ function newEnemy(x, z, hp, speed, role) {
         sidestep:Math.random()<.5?-1:1, rhythm:0, recover:0, slash:0, shotFlash:0, stun:0, stride:0};
 }
 
+function spawnPracticeTargets() {
+    for(let index=0;index<4;index++) {
+        const side=index%2===0?-1:1;
+        const lane=index<2?6:9;
+        const x=side*lane;
+        const moving=state.drill==='strafe'||state.drill==='mixed' && index<2;
+        const z=state.drill==='mixed' && index>1 ? -40 : -6-Math.floor(index/2)*9;
+        const target=newEnemy(x,z,40,0,'target');
+        if(moving) target.track={x,z,range:index<2?4.2:5.1,speed:1.28+index*.26,time:index*.59};
+        enemies.push(target);
+    }
+    updateMatchHud();
+}
+
 function spawnWave() {
-    const count=Math.min(5+player.wave,24);
+    const roles=waveRoles(player.wave,state.horde);
+    const count=roles.length;
     for(let i=0;i<count;i++) {
-        const role=i%6===4 ? 'gunner' : i%6===5 ? 'sniper' : 'runner';
+        const role=roles[i];
         const spec=enemyClasses[role];
         const phase=2*Math.PI*i/count+Math.random()*.24;
-        const base=role==='sniper' ? 48 : role==='gunner' ? 33 : 25;
+        const base=spec.weapon==='sniper'?48:spec.weapon!=='knife'?33:25;
         let spawn=null;
         for(let attempt=0;attempt<40;attempt++) {
             const angle=phase+attempt*.72;
@@ -1058,7 +1373,7 @@ function spawnWave() {
             if(!point) continue;
             spawn=point;
         }
-        const enemy=newEnemy(spawn.x,spawn.z,spec.hp+Math.min((player.wave-1)*8,78),spec.speed+Math.min((player.wave-1)*.21,2.4),role);
+        const enemy=newEnemy(spawn.x,spawn.z,spec.hp+Math.min((player.wave-1)*7,80),spec.speed+Math.min((player.wave-1)*.21,2.4)+(state.horde==='rush'?.8:0),role);
         enemy.attack=.8+Math.random()*.7;
         enemies.push(enemy);
     }
@@ -1069,22 +1384,21 @@ function startRound() {
     state.phase = 'ready';
     state.phaseTime = 2.15;
     state.countdown = null;
-    state.time = state.mode==='duel'?PK_RULES.round/1000:ROUND_SECONDS;
+    state.time = PK_RULES.round/1000;
+    decisive=null;
     state.spawnGrace=0;
     el('spawn-protection').hidden=true;
     enemies.length = 0;
     pickups.length = 0;
     const side = state.round % 2 === 1 ? 1 : -1;
-    const lane = state.round % 4 < 2 ? -1 : 1;
-    const classic=state.mode==='classic';
     const level=difficulty[state.difficulty];
-    const home=classic?{x:3.6*side*lane,z:20.6*side,a:side===1?0:Math.PI}:spawnInArena(activeMap,'h',state.round);
-    const away=classic?{x:6.7*side*lane,z:-18.6*side}:spawnInArena(activeMap,'g',state.round);
+    const home=spawnInArena(activeMap,'h',state.round);
+    const away=spawnInArena(activeMap,'g',state.round);
     resetPlayer(home.x,home.z,home.a);
-    if(!classic) gadgetCharges=1;
+    gadgetCharges=1;
     updateAmmoHud();
-    const rival=newEnemy(away.x,away.z,100,classic?6.3+Math.min(state.round*.11,.6):level.speed,'duelist');
-    rival.attack=classic ? .85 : botProfiles[state.difficulty].aim;
+    const rival=newEnemy(away.x,away.z,100,level.speed,'duelist');
+    rival.attack=botProfiles[state.difficulty].aim;
     rival.yaw=side===1 ? Math.PI : 0;
     enemies.push(rival);
     updateMatchHud();
@@ -1096,7 +1410,7 @@ function startRound() {
 function startMatch() {
     Object.assign(state, {
         screen: 'match', paused: false, phase: 'fight', phaseTime: 0, round: 1, wins: 0, losses: 0,
-        time: ROUND_SECONDS, elapsed: 0, shots: 0, hits: 0, kills: 0, summary: null, shield:0
+        time: 0, elapsed: 0, shots: 0, hits: 0, heads:0, streak:0, bestStreak:0, kills: 0, summary: null, shield:0
     });
     resetInput();
     setMap(state.mode);
@@ -1105,18 +1419,30 @@ function startMatch() {
     player.score = 0;
     player.wave = 1;
     enemies.length = 0;
+    allies.length=0;
+    front=arrival=decisive=null;
+    calls=0;
     pickups.length = 0;
     selectWeapon(0, true);
     if (isDuel()) {
         toggleAutoFire(false);
         startRound();
+    } else if(isFrontline()) {
+        startFrontline();
     } else {
         resetPlayer(...activeMap.spawn);
-        spawnWave();
+        if(state.mode==='training') {
+            state.time=60;
+            toggleAutoFire(false);
+            spawnPracticeTargets();
+        } else {
+            if(state.horde==='rush') state.time=180;
+            spawnWave();
+        }
         state.phase='ready';
         state.phaseTime=2.1;
         state.countdown=null;
-        showRound('3','第 1 波即將開始');
+        showRound('3',state.mode==='training'?'靶場即將開始':'第 1 波即將開始');
     }
     el('threat-status').hidden=true;
     updateMatchHud();
@@ -1149,15 +1475,16 @@ function finishMatch(title) {
     updateScreen();
 }
 
-function hurtPlayer(damage) {
-    if(state.mode==='duel' && state.spawnGrace>0) return;
-    if (!fighting()) return;
+function hurtPlayer(damage,attacker=null) {
+    if((state.mode==='duel' || isFrontline()) && state.spawnGrace>0) return;
+    if (!fighting() || player.hp<=0) return;
     if(state.shield>0) damage=Math.max(1,Math.round(damage*.35));
     player.hp = Math.max(0, player.hp - damage);
-    damageTimer = .28;
+    damageCue(attacker);
     updateVitals();
     if (player.hp > 0) return;
-    if (isDuel()) finishRound('lose', '電腦對手拿下一分');
+    if(isFrontline()) frontPlayerDown();
+    else if (isDuel()) finishRound('lose', '電腦對手拿下一分');
     else {
         recordScore();
         playSound('lose');
@@ -1176,8 +1503,9 @@ function addSparks(x, y, z, color, count) {
 }
 
 function shoot() {
+    if(player.climb || player.hp<=0) return;
     if(window.BlockmanBattle?.active) return window.BlockmanBattle.fire();
-    if(state.mode==='duel' && state.spawnGrace>0) return;
+    if((state.mode==='duel' || isFrontline()) && state.spawnGrace>0) return;
     if (!fighting() || reloadLeft > 0 || equipLeft > 0 || shotDelay > 0) return;
     const weapon = currentWeapon();
     if(weapon.gadget) {
@@ -1198,15 +1526,14 @@ function shoot() {
     state.shots++;
     weapon.mag--;
     updateAmmoHud();
-    playSound(weapon.sound);
-    const spread = weapon.spread * (isScoped ? .36 : 1) * (1 + moving * .35 + (player.canJump ? 0 : .25));
+    const spread = weapon.spread * (player.rest ? .54 : 1) * (isScoped ? .36 : 1) * (1 + moving * .35 + (player.canJump ? 0 : .25));
     let totalDamage = 0, headHit = false, defeated = false;
     const shotHits=new Map();
 
     for (let pellet = 0; pellet < weapon.pellets; pellet++) {
-        const jitter=pellet===0 && (weapon.automatic===false || state.mode==='classic') ? 0 : spread;
+        const jitter=pellet===0 && !weapon.automatic ? 0 : spread;
         const direction = getCameraForward(
-            player.yaw + (Math.random() - .5) * jitter,
+            player.yaw + recoilYaw + (Math.random() - .5) * jitter,
             player.pitch + recoilPitch + (Math.random() - .5) * jitter
         );
         let distance = coverDistance(player.x, player.y, player.z, direction, weapon.range);
@@ -1217,8 +1544,8 @@ function shoot() {
         for (const enemy of enemies) {
             const pose=enemyPose(enemy);
             const boxes=[
-                {x:enemy.x,y:pose.base+2.37*pose.scale,z:enemy.z,w:1.15,h:1.1*pose.scale,d:1.15},
-                {x:enemy.x,y:pose.base+.12,z:enemy.z,w:1.85,h:2.25*pose.scale,d:1.45}
+                {x:enemy.x,y:pose.base+2.37*pose.scale,z:enemy.z,w:1.15*pose.width,h:1.1*pose.scale,d:1.15*pose.width},
+                {x:enemy.x,y:pose.base+.12,z:enemy.z,w:1.85*pose.width,h:2.25*pose.scale,d:1.45*pose.width}
             ];
             for (let part = 0; part < boxes.length; part++) {
                 const hit = rayIntersectsBox(player.x, player.y, player.z, direction.x, direction.y, direction.z, boxes[part], distance);
@@ -1240,7 +1567,8 @@ function shoot() {
         let damage = weapon.damage;
         if (weapon.model === 'shotgun') damage *= clamp(1.13 - distance * .026, .34, 1);
         damage = Math.round(damage * (headshot ? 1.55 : 1));
-        const actual=Math.min(damage,target.hp);
+        if(!headshot && enemyClasses[target.role].guard) damage=Math.max(1,Math.round(damage*enemyClasses[target.role].guard));
+        const actual=Math.min(damage,Math.ceil(target.hp));
         target.hp=Math.max(0,target.hp-damage);
         target.hitFlash=.11;
         const prior=shotHits.get(target);
@@ -1252,119 +1580,34 @@ function shoot() {
         if (target.hp <= 0) {
             defeated = true;
             state.kills++;
-            enemies.splice(enemies.indexOf(target), 1);
+            if(isFrontline()) frontDown(target);
+            else removeUnit(target,enemies);
             addSparks(target.x, 1.7, target.z, '#ffa36f', 12);
             if (state.mode === 'survival') {
                 spawnPickup(target.x, target.z);
-                player.score += headshot ? 150 : 100;
+                player.score += (headshot ? 150 : 100) + (enemyClasses[target.role].bonus || 0);
                 recordScore();
+                zombieDeath(target);
+                if(!inGame()) return;
                 updateMatchHud();
-            }
+            } else if (state.mode==='training') updateMatchHud();
         }
     }
 
-    recoilOffset = Math.min(recoilOffset + weapon.recoilKick, 45);
-    recoilPitch = Math.min(recoilPitch + weapon.recoilPitch * (isScoped ? .76 : 1), .105);
-    muzzleFlash = .055;
+    shotFeedback(weapon);
     if (totalDamage) {
         for(const [enemy, impact] of shotHits) showHitHealth(enemy,impact.damage,impact.head);
         state.hits++;
-        hitTimer = defeated ? .25 : .17;
-        el('hit-marker').style.color = defeated ? '#ff9077' : headHit ? '#ffd080' : '#eefff8';
-        playSound(defeated ? 'kill' : headHit ? 'head' : 'hit');
-        if (headHit && !defeated) showToast(`爆頭 · ${totalDamage} 傷害`, '#ffc578');
-    }
+        if(headHit) state.heads++;
+        state.streak++;
+        state.bestStreak=Math.max(state.bestStreak,state.streak);
+        hitCue(totalDamage,headHit,defeated);
+    } else state.streak=0;
+    if(state.mode==='training') updateTrainingHud();
     if (isDuel() && defeated) {
         finishRound('win', headHit ? '爆頭擊倒對手' : '擊倒對手');
     } else if (weapon.mag === 0 && weapon.reserve > 0) {
         reloadWeapon();
-    }
-}
-
-function fireClassic(enemy, distance) {
-    const originY = 1.85;
-    const feet = player.y - EYE_HEIGHT;
-    const error = (.33 + distance * .028) * (moving > .45 ? 1.42 : 1) * (player.dashLeft > 0 ? 1.65 : 1);
-    const yaw = Math.atan2(player.x - enemy.x, enemy.z - player.z);
-    const pitch = Math.atan2(feet + 1.63 - originY, distance);
-    const direction = getCameraForward(
-        yaw + (Math.random() - .5) * error * 2.9 / Math.max(2, distance),
-        pitch + (Math.random() - .5) * error * 1.85 / Math.max(2, distance)
-    );
-    let limit = coverDistance(enemy.x, originY, enemy.z, direction, 70);
-    if (direction.y < -.0001) limit = Math.min(limit, -originY / direction.y);
-    const hitbox = {x: player.x, y: feet, z: player.z, w: 1.46, h: 2.63, d: 1.46};
-    const hit = rayIntersectsBox(enemy.x, originY, enemy.z, direction.x, direction.y, direction.z, hitbox, limit);
-    const end = hit === null ? limit : hit;
-    tracers.push({
-        from: {x: enemy.x, y: originY, z: enemy.z},
-        x: enemy.x + direction.x * end, y: originY + direction.y * end, z: enemy.z + direction.z * end,
-        color: '#ff9965', life: .15
-    });
-    playSound('enemy');
-    if (hit !== null) hurtPlayer(enemy.role === 'duelist' ? Math.min(15 + Math.floor(state.round / 2), 21) : 10);
-}
-
-function updateClassic(enemy, dt) {
-    enemy.age += dt;
-    enemy.shotFlash=Math.max(0,enemy.shotFlash-dt);
-    enemy.yaw=Math.atan2(player.x-enemy.x,enemy.z-player.z);
-    enemy.stride+=dt*8;
-    enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
-    enemy.attack = Math.max(0, enemy.attack - dt);
-    const toPlayer = horizontalDirection(enemy.x, enemy.z, player.x, player.z);
-    const distance = toPlayer.distance;
-    const ranged = enemy.role !== 'runner';
-    const aimHeight = player.y - .52;
-    const shotLength = Math.hypot(distance, aimHeight - 1.85);
-    const aimDir = {x: toPlayer.x * distance / (shotLength || 1), y: (aimHeight - 1.85) / (shotLength || 1), z: toPlayer.z * distance / (shotLength || 1)};
-    const visible = ranged && distance < (enemy.role === 'duelist' ? 34 : 22)
-        && coverDistance(enemy.x, 1.85, enemy.z, aimDir, shotLength) >= shotLength - .01;
-
-    if (visible) {
-        if (enemy.windup > 0) {
-            enemy.windup -= dt;
-            if (enemy.windup <= 0) {
-                enemy.shotFlash=.11;
-                fireClassic(enemy,distance);
-                enemy.attack = (enemy.role === 'duelist' ? .54 : 1.45) + Math.random() * .30;
-            }
-        } else if (enemy.attack === 0) {
-            enemy.windup = enemy.role === 'duelist' ? .37 : .52;
-        }
-    } else {
-        enemy.windup = 0;
-    }
-    if (!fighting()) return;
-
-    let move = toPlayer;
-    let speed = enemy.speed;
-    if (visible && distance < 19) {
-        const side = Math.sin(enemy.age * 1.75) > 0 ? .78 : -.78;
-        const push = distance > 13 ? .62 : distance < 7 ? -.7 : .05;
-        move = {x: toPlayer.x * push - toPlayer.z * side, z: toPlayer.z * push + toPlayer.x * side};
-        if (enemy.windup > 0) speed *= .56;
-    } else if (!walkable(enemy, player)) {
-        enemy.pathRefresh -= dt;
-        if (enemy.pathRefresh <= 0 || (enemy.waypoint && Math.hypot(enemy.x - enemy.waypoint.x, enemy.z - enemy.waypoint.z) < .55)) {
-            enemy.pathRefresh = .52 + Math.random() * .23;
-            enemy.waypoint = nextWaypoint(enemy, player);
-        }
-        if (enemy.waypoint) move = horizontalDirection(enemy.x, enemy.z, enemy.waypoint.x, enemy.waypoint.z);
-        else if (obstructed(enemy.x + toPlayer.x, 0, enemy.z + toPlayer.z, .75)) {
-            const sign = Math.sin(enemy.age * 1.4) > 0 ? 1 : -1;
-            move = {x: -toPlayer.z * sign, z: toPlayer.x * sign};
-        }
-    } else {
-        enemy.waypoint = null;
-        enemy.pathRefresh = 0;
-    }
-
-    const approach = !ranged && distance < 1.6 ? 0 : speed * dt;
-    moveEntity(enemy, move.x * approach, move.z * approach, .72);
-    if (!ranged && distance < 2.12 && player.y < 3.65 && enemy.attack === 0) {
-        enemy.attack = .88;
-        hurtPlayer(12);
     }
 }
 
@@ -1409,14 +1652,173 @@ function movementInput() {
     };
 }
 
+function nearbyContext() {
+    if (!fighting()) return null;
+    if (player.climb) return {kind:'drop'};
+    if (player.rest) return {kind:'unmount'};
+    const feet=player.y-EYE_HEIGHT;
+    if (currentWeapon().model==='sniper' && player.canJump) {
+        const station=activeMap.rests?.find(rest=>Math.abs(rest.top-feet)<.16 &&
+            Math.hypot(player.x-rest.x,player.z-rest.z)<1.65);
+        if (station) return {kind:'mount',station};
+    }
+    if (feet<.35 && player.canJump) {
+        const ladder=activeMap.ladders?.find(ladder=>Math.hypot(player.x-ladder.x,player.z-ladder.z)<1.55);
+        if (ladder) return {kind:'climb',ladder};
+    }
+    return null;
+}
+
+const contextLabel={mount:'架槍',unmount:'收起',climb:'攀梯',drop:'跳下'};
+function refreshInteraction() {
+    const action=nearbyContext();
+    const button=el('btn-interact');
+    if (!action) {
+        button.hidden=true;
+        el('interaction-hint').hidden=true;
+        return;
+    }
+    const label=contextLabel[action.kind];
+    button.hidden=!mobile;
+    if (button.textContent!==label) button.textContent=label;
+    const hint=el('interaction-hint');
+    hint.hidden=false;
+    const text=mobile ? (action.kind==='unmount'?'狙擊槍已架穩':'') : `E · ${label}`;
+    if (hint.textContent!==text) hint.textContent=text;
+    hint.hidden=!text;
+}
+
+function interact() {
+    const action=nearbyContext();
+    if (!action) return;
+    if (action.kind==='drop') player.climb=null;
+    if (action.kind==='unmount') player.rest=null;
+    if (action.kind==='climb') {
+        const {ladder}=action;
+        player.climb={...ladder};
+        player.dashLeft=0;
+        player.velY=0;
+        player.canJump=false;
+        player.x=ladder.x;
+        player.z=ladder.z;
+        setScope(false);
+    }
+    if (action.kind==='mount') {
+        player.rest=action.station;
+        player.x=action.station.x;
+        player.z=action.station.z;
+        player.yaw=action.station.yaw;
+        player.pitch=0;
+        player.dashLeft=0;
+        setScope(true);
+        showToast('已架槍 · 移動或再按一次收起');
+    }
+    refreshInteraction();
+}
+
+function climbPlayer(dt) {
+    const ladder=player.climb;
+    const target=ladder.top+EYE_HEIGHT+.035;
+    if (player.y<target) {
+        player.y=Math.min(target,player.y+dt*5.2);
+        return;
+    }
+    const distance=Math.hypot(ladder.endX-player.x,ladder.endZ-player.z);
+    if (distance<.045) {
+        player.y=ladder.top+EYE_HEIGHT;
+        player.climb=null;
+        player.canJump=true;
+        playSound('pickup');
+        return;
+    }
+    const step=Math.min(distance,dt*6);
+    moveEntity(player,ladder.dx*step,ladder.dz*step,PLAYER_RADIUS,ladder.top+.035);
+}
+
+function movePlayerHorizontal(dx,dz) {
+    if (dx===0 && dz===0) return;
+    const feet=player.y-EYE_HEIGHT;
+    if (player.canJump) {
+        let step=feet;
+        for(const box of activeMap.boxes) {
+            if (!(box.step || box.stairLanding) || Math.abs(box.x-player.x-dx)>box.w/2+PLAYER_RADIUS+.03 ||
+                Math.abs(box.z-player.z-dz)>box.d/2+PLAYER_RADIUS+.03) continue;
+            if (box.h>step && box.h<=feet+.50) step=box.h;
+        }
+        if (step>feet) player.y=EYE_HEIGHT+step;
+    }
+    moveEntity(player,dx,dz,PLAYER_RADIUS,player.y-EYE_HEIGHT);
+}
+
+function tickArenaMap(dt) {
+    const node=el('pk-minimap');
+    const show=(isDuel() && Boolean(activeMap.ladders) || isFrontline() && front!==null) && (typeof aimOptions==='undefined' || aimOptions.minimap);
+    if (node.hidden===show) node.hidden=!show;
+    if (!show) return;
+    mapRefresh-=dt;
+    if (mapRefresh>0) return;
+    mapRefresh=.1;
+    const g=node.getContext('2d'), w=node.width, h=node.height;
+    const scale=(w-12)/(activeMap.bound*2);
+    const screen=(x,z)=>[w/2+x*scale,h/2+z*scale];
+    g.clearRect(0,0,w,h);
+    for (const box of obstacles) {
+        if (box.style==='wall') continue;
+        const [x,z]=screen(box.x-box.w/2,box.z-box.d/2);
+        g.fillStyle=box.y>2?'#a9cbd479':'#8299aa46';
+        g.fillRect(x,z,Math.max(1,box.w*scale),Math.max(1,box.d*scale));
+    }
+    for (const [items,color] of [[activeMap.ladders,'#ffd381'],[activeMap.pads,'#6fffe6'],[activeMap.rests,'#f5bbee']]) {
+        g.fillStyle=color;
+        for (const marker of items || []) {
+            const [x,z]=screen(marker.x,marker.z);
+            g.fillRect(x-2,z-2,4,4);
+        }
+    }
+    if(isFrontline() && front) {
+        for(const zone of front.zones) {
+            const [x,z]=screen(zone.x,zone.z);
+            const color=zone.contested?'#ffe19b':zone.owner?teams[zone.owner].accent:'#e9fffc';
+            g.fillStyle=color;
+            g.font='bold 9px system-ui';
+            g.textAlign='center';
+            g.fillText(zone.id,x,z+3);
+        }
+        g.fillStyle='#6fd4f0';
+        for(const unit of allies) {
+            const [x,z]=screen(unit.x,unit.z);
+            g.fillRect(x-1,z-1,2,2);
+        }
+    }
+    if(decisive && state.mode==='duel' && state.phase==='fight') {
+        const [x,z]=screen(decisive.x,decisive.z);
+        g.strokeStyle='#ffe49a';
+        g.lineWidth=1.4;
+        g.beginPath();
+        g.arc(x,z,4,0,2*Math.PI);
+        g.stroke();
+    }
+    const [x,z]=screen(player.x,player.z);
+    g.save();
+    g.translate(x,z);
+    g.rotate(player.yaw);
+    g.fillStyle='#effffa';
+    g.beginPath();g.moveTo(0,-5.5);g.lineTo(3.6,4);g.lineTo(0,2);g.lineTo(-3.6,4);g.closePath();g.fill();
+    g.restore();
+}
+
 function jump() {
-    if (!fighting() || !player.canJump) return;
+    if (!fighting() || player.hp<=0) return;
+    if (player.climb) {player.climb=null;return;}
+    if (!player.canJump) return;
+    player.rest=null;
     player.velY = 10.5;
     player.canJump = false;
 }
 
 function dash() {
-    if (!fighting() || player.dash > 0) return;
+    if (!fighting() || player.hp<=0 || player.dash > 0 || player.climb || player.padFlight) return;
+    player.rest=null;
     const input = movementInput();
     player.dash = DASH_TIME;
     player.dashLeft = .21;
@@ -1427,30 +1829,57 @@ function dash() {
 }
 
 function updatePlayer(dt) {
-    const move = movementInput();
-    moving = move.magnitude;
-    const sprint = player.dashLeft > 0;
-    const speed = isScoped ? 6.7 : 11.2;
-    moveEntity(player, (sprint ? player.dashX * 27 : move.x * speed) * dt,
-        (sprint ? player.dashZ * 27 : move.z * speed) * dt, PLAYER_RADIUS, player.y - EYE_HEIGHT);
+    let move=movementInput();
+    if (player.rest && (move.magnitude>.17 || !isScoped)) player.rest=null;
+    if (player.rest) move={x:0,z:0,magnitude:0};
+    moving=move.magnitude;
+    const sprint=player.dashLeft>0;
+    player.padLock=Math.max(0,player.padLock-dt);
+    if (player.climb) {
+        climbPlayer(dt);
+    } else {
+        const pad=player.canJump && !player.padLock && activeMap.pads?.find(pad=>
+            Math.abs(player.x-pad.x)<1.45 && Math.abs(player.z-pad.z)<1.45 && player.y<EYE_HEIGHT+.24);
+        if (pad) {
+            player.rest=null;
+            player.dashLeft=0;
+            player.padFlight=pad;
+            player.padLock=1.25;
+            player.velY=15.8;
+            player.canJump=false;
+            playSound('launch');
+            showToast('彈跳板');
+        }
+        const flight=player.padFlight;
+        const speed=isScoped?6.7:11.2;
+        const vx=flight?flight.dx*flight.carry+move.x*2.7:sprint?player.dashX*27:move.x*speed;
+        const vz=flight?flight.dz*flight.carry+move.z*2.7:sprint?player.dashZ*27:move.z*speed;
+        movePlayerHorizontal(vx*dt,vz*dt);
 
-    const oldFeet = player.y - EYE_HEIGHT;
-    player.velY -= 23 * dt;
-    player.y += player.velY * dt;
-    let floor = 0;
-    for (const box of obstacles) {
-        const surface = box.y + box.h;
-        if (oldFeet >= surface - .03 && Math.abs(player.x - box.x) < box.w / 2 + .45 && Math.abs(player.z - box.z) < box.d / 2 + .45) {
-            floor = Math.max(floor, surface);
+        const oldFeet=player.y-EYE_HEIGHT;
+        player.velY-=23*dt;
+        const nextFeet=oldFeet+player.velY*dt;
+        let floor=0, ceiling=Infinity;
+        for (const box of obstacles) {
+            const margin=box.step || box.stairLanding?PLAYER_RADIUS+.03:.45;
+            if (Math.abs(player.x-box.x)>box.w/2+margin || Math.abs(player.z-box.z)>box.d/2+margin) continue;
+            const top=box.y+box.h;
+            if (oldFeet>=top-.04) floor=Math.max(floor,top);
+            if (box.y>0 && oldFeet+2.63<=box.y+.035) ceiling=Math.min(ceiling,box.y-2.63);
+        }
+        player.canJump=player.velY<=0 && nextFeet<=floor;
+        if (player.canJump) {
+            player.y=floor+EYE_HEIGHT;
+            player.velY=0;
+            player.padFlight=null;
+        } else if (player.velY>0 && nextFeet>=ceiling) {
+            player.y=ceiling+EYE_HEIGHT;
+            player.velY=0;
+        } else {
+            player.y=nextFeet+EYE_HEIGHT;
         }
     }
-    if (player.velY <= 0 && player.y <= floor + EYE_HEIGHT) {
-        player.y = floor + EYE_HEIGHT;
-        player.velY = 0;
-        player.canJump = true;
-    } else {
-        player.canJump = false;
-    }
+    refreshInteraction();
 
     bobTimer += dt * (sprint ? 19 : moving * 12);
     player.dash = Math.max(0, player.dash - dt);
@@ -1461,20 +1890,38 @@ function updatePlayer(dt) {
 
 function tickMatch(dt) {
     if(window.BlockmanBattle?.active) return window.BlockmanBattle.tick(dt);
+    if(state.phase==='airdrop') return tickSupportIntro(dt);
     if (state.phase === 'ready') {
         const count = Math.max(1, Math.ceil(state.phaseTime / .72));
         if (state.countdown !== count) {
             state.countdown = count;
-            showRound(String(count), isDuel() ? '準備決鬥' : '準備迎戰第 1 波');
+            showRound(String(count), isFrontline() ? '全面戰場 · 12 對 12' : isDuel() ? '準備決鬥' : state.mode==='training'?'準備進入靶場':'準備迎戰第 1 波');
             playSound('ready');
         }
         state.phaseTime -= dt;
         if (state.phaseTime <= 0) {
             state.phase = 'fight';
-            state.spawnGrace=state.mode==='duel'?PK_RULES.grace/1000:0;
+            state.spawnGrace=state.mode==='duel'||isFrontline()?PK_RULES.grace/1000:0;
             showRound();
-            showToast(isDuel() ? '開戰 · 先贏五回合' : pendingCapture ? '點一下戰場啟用滑鼠瞄準' : '第 1 波 · 殭屍來襲');
+            showToast(isFrontline()?'開戰 · 奪取 A、B、C 據點':isDuel() ? '開戰 · 先贏五回合' : pendingCapture ? '點一下戰場啟用滑鼠瞄準' : state.mode==='training'?'擊倒 12 個練習靶':'第 1 波 · 殭屍來襲');
             playSound('go');
+        }
+        return;
+    }
+    if (state.phase === 'resupply') {
+        state.elapsed += dt;
+        if(state.mode==='survival' && state.horde==='rush') {
+            state.time=Math.max(0,state.time-dt);
+            if(!state.time) return finishMatch('急襲存活成功');
+        }
+        refreshClock();
+        state.phaseTime -= dt;
+        if(state.phaseTime<=0) {
+            state.phase='fight';
+            spawnWave();
+            showRound();
+            const boss=enemies.find(enemy=>bossZombies.includes(enemy.role));
+            showToast(`第 ${player.wave} 波 · ${boss?enemyClasses[boss.role].name+'現身':'殭屍來襲'}`);
         }
         return;
     }
@@ -1490,7 +1937,7 @@ function tickMatch(dt) {
         return;
     }
 
-    updatePlayer(dt);
+    if(player.hp>0) updatePlayer(dt);
     updateSpawnGrace(Math.max(0,state.spawnGrace-dt));
     if(state.shield>0) {
         state.shield=Math.max(0,state.shield-dt);
@@ -1513,25 +1960,41 @@ function tickMatch(dt) {
     }
     if ((triggerHeld && currentWeapon().automatic) || (autoFire && !currentWeapon().gadget)) shoot();
     if (!fighting()) return;
+    if(isFrontline()) {
+        tickFrontline(dt);
+        return;
+    }
+    if(state.mode==='survival') for(const ally of allies) updateFbi(ally,dt);
 
     for (const enemy of enemies) {
-        if(state.mode==='classic') updateClassic(enemy,dt);
+        if(state.mode==='training') tickPracticeTarget(enemy,dt);
         else updateCombatant(enemy,dt);
         if (!fighting()) return;
     }
 
-    if (isDuel()) {
-        state.time = Math.max(0, state.time - dt);
-        if (state.time === 0) {
-            const health = enemies[0].hp;
-            if (player.hp === health) finishRound('draw', '時間到，雙方生命相同');
-            else finishRound(player.hp > health ? 'win' : 'lose', '時間到，剩餘生命較多的一方獲勝');
+    if (state.mode==='duel') {
+        tickDuelTimer(dt);
+    } else if(state.mode==='training') {
+        state.time=Math.max(0,state.time-dt);
+        if(state.kills>=12) finishMatch('靶場挑戰完成');
+        else if(!state.time) finishMatch('靶場時間到');
+        else if(!enemies.length) {
+            for(const weapon of weapons) if(!weapon.gadget) weapon.reserve=Math.max(weapon.reserve,weapon.magSize*2);
+            spawnPracticeTargets();
+            updateAmmoHud();
         }
     } else {
         state.elapsed += dt;
+        updateSupportHud();
         el('threat-status').hidden=!enemies.some(enemy=>enemy.role==='sniper' && enemy.windup>0);
         updatePickups(dt);
+        if(state.horde==='rush') {
+            state.time=Math.max(0,state.time-dt);
+            if(!state.time) return finishMatch('急襲存活成功');
+        }
         if (!enemies.length) {
+            if(state.horde==='bosses' && player.wave>=5) return finishMatch('首領連戰通關');
+            const completed=player.wave;
             player.wave++;
             const healed = Math.min(20, player.maxHp - player.hp);
             player.hp += healed;
@@ -1539,8 +2002,15 @@ function tickMatch(dt) {
             gadgetCharges=1;
             updateVitals();
             updateAmmoHud();
-            spawnWave();
-            showToast(`第 ${player.wave} 波 · ${healed ? `生命 +${healed}` : '已到達滿血'}`);
+            if(completed%10===0) {
+                beginSupport(completed);
+                updateMatchHud();
+                return;
+            }
+            state.phase='resupply';
+            state.phaseTime=state.horde==='rush'?1.2:2.5;
+            updateMatchHud();
+            showRound('補給時間',`生命 +${healed} · 彈藥已補充 · 第 ${player.wave} 波將至`);
         }
     }
     refreshClock();
@@ -1593,12 +2063,15 @@ function goToMenu() {
     if (document.pointerLockElement === canvas) document.exitPointerLock();
     resetInput();
     updateMenuMode(state.mode);
+    el('command-scroll').scrollTop=0;
     startBtn.focus({preventScroll: true});
 }
 
 function updateMenuMode(mode) {
     state.mode=mode;
-    for(const choice of ['duel','survival','classic']) el(`mode-${choice}`).setAttribute('aria-pressed',String(mode===choice));
+    allies.length=0;
+    front=arrival=decisive=null;
+    for(const choice of modes) el(`mode-${choice}`).setAttribute('aria-pressed',String(mode===choice));
     setMap(mode);
     enemies.length=0;
     pickups.length=0;
@@ -1617,16 +2090,16 @@ startBtn.addEventListener('click',()=>{
     if(window.BlockmanBattle?.active && state.screen==='results') return window.BlockmanBattle.leave();
     unlockAudio();
     if(state.paused) state.paused=false;
-    else if(state.mode==='survival' || state.mode==='duel') {
+    else {
         openBriefing(true);
         return;
-    } else startMatch();
+    }
     updateScreen();
     lockMouse();
     startBtn.blur();
 });
 el('menu-btn').addEventListener('click',goToMenu);
-for(const mode of ['duel','survival','classic']) el(`mode-${mode}`).addEventListener('click',()=>updateMenuMode(mode));
+for(const mode of modes) el(`mode-${mode}`).addEventListener('click',()=>updateMenuMode(mode));
 
 el('pause-btn').addEventListener('click', pauseGame);
 el('sound-btn').addEventListener('click', () => {
@@ -1661,8 +2134,10 @@ window.addEventListener('keydown', event => {
     if (event.code === 'KeyM') el('sound-btn').click();
     if (event.code === 'KeyF' && state.mode === 'survival') toggleAutoFire();
     if (event.code === 'Space') jump();
+    if (event.code === 'KeyE') interact();
     if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') dash();
     if(event.code==='KeyG') useGadget();
+    if(event.code==='Enter' && state.phase==='airdrop') finishSupport();
     const index=['Digit1','Digit2','Digit3','Digit4'].indexOf(event.code);
     if (index !== -1) selectWeapon(index);
 });
@@ -1696,83 +2171,18 @@ canvas.addEventListener('mousedown', event => {
 window.addEventListener('mouseup', event => { if (event.button === 0) triggerHeld = false; });
 canvas.addEventListener('contextmenu', event => event.preventDefault());
 
-const joystick = el('joystick-zone');
-const lookZone = el('look-zone');
-const shootButton = el('btn-shoot');
-
-function dragJoystick(event) {
-    if (event.pointerId !== joyPointer) return;
-    const box = joystick.getBoundingClientRect();
-    const radius = box.width * .33;
-    let x = event.clientX - (box.left + box.width / 2);
-    let y = event.clientY - (box.top + box.height / 2);
-    const scale = Math.max(1, Math.hypot(x, y) / radius);
-    x /= scale;
-    y /= scale;
-    joyX = x / radius;
-    joyY = y / radius;
-    el('joystick-knob').style.transform = `translate(calc(-50% + ${x}px), calc(-50% + ${y}px))`;
-}
-
-joystick.addEventListener('pointerdown', event => {
-    if (joyPointer !== null || !inGame()) return;
-    joyPointer = event.pointerId;
-    joystick.setPointerCapture(event.pointerId);
-    dragJoystick(event);
-});
-joystick.addEventListener('pointermove', dragJoystick);
-lookZone.addEventListener('pointerdown', event => {
-    if (lookPointer !== null || !inGame()) return;
-    lookPointer = event.pointerId;
-    lookX = event.clientX;
-    lookY = event.clientY;
-    lookZone.setPointerCapture(event.pointerId);
-});
-lookZone.addEventListener('pointermove', event => {
-    if (event.pointerId !== lookPointer) return;
-    look(event.clientX - lookX, event.clientY - lookY, .0044);
-    lookX = event.clientX;
-    lookY = event.clientY;
-});
-shootButton.addEventListener('pointerdown', event => {
-    if (firePointer !== null || !inGame()) return;
-    firePointer = event.pointerId;
-    shootButton.setPointerCapture(event.pointerId);
-    triggerHeld = true;
-    shoot();
-});
-for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-    joystick.addEventListener(type, event => {
-        if (event.pointerId !== joyPointer) return;
-        joyPointer = null;
-        joyX = 0;
-        joyY = 0;
-        el('joystick-knob').style.transform = 'translate(-50%, -50%)';
-    });
-    lookZone.addEventListener(type, event => {
-        if (event.pointerId === lookPointer) lookPointer = null;
-    });
-    shootButton.addEventListener(type, event => {
-        if (event.pointerId !== firePointer) return;
-        firePointer = null;
-        triggerHeld = false;
-    });
-}
-el('btn-jump').addEventListener('click', jump);
-el('btn-reload').addEventListener('click', reloadWeapon);
-el('btn-dash').addEventListener('click', dash);
-el('btn-scope').addEventListener('click', () => setScope(!isScoped));
-
 const hitLabels=[];
 let targetTimer=0;
 
 function enemyPose(enemy) {
-    return {base:enemy.lift, scale:enemy.slide>0 ? .70 : 1};
+    const size=enemyClasses[enemy.role].scale || 1;
+    return {base:enemy.lift, scale:size*(enemy.slide>0?.70:1), width:size};
 }
 
 function showHitHealth(enemy, damage, head) {
+    if(bossZombies.includes(enemy.role)) updateBossHud();
     const name = enemyClasses[enemy.role].name;
-    const hp=clamp(enemy.hp,0,enemy.maxHp);
+    const hp=Math.ceil(clamp(enemy.hp,0,enemy.maxHp));
     el('target-name').textContent=name;
     el('target-hp').textContent=hp+' / '+enemy.maxHp;
     el('target-bar').style.transform=`scaleX(${hp/enemy.maxHp})`;
@@ -1792,7 +2202,7 @@ function showHitHealth(enemy, damage, head) {
 function useGadget() {
     if(window.BlockmanBattle?.active) return window.BlockmanBattle.gadget();
     if(state.mode==='duel' && state.spawnGrace>0) return;
-    if(!fighting() || !selectedGadget) return;
+    if(!fighting() || player.hp<=0 || !selectedGadget) return;
     if(!gadgetCharges) {
         showToast('道具將在下一波補充','#ffc578');
         return;
@@ -1848,20 +2258,20 @@ function lineOfFire(enemy, range) {
     return coverDistance(enemy.x,height,enemy.z,{x:dx/distance,y:dy/distance,z:dz/distance},distance)>=distance-.025;
 }
 
-function aimPoint(enemy, initialize) {
+function aimPoint(enemy, initialize, victim=player) {
     if(initialize) {
-        enemy.aimX=player.x;
-        enemy.aimY=player.y-.84;
-        enemy.aimZ=player.z;
+        enemy.aimX=victim.x;
+        enemy.aimY=heightOf(victim)-.26;
+        enemy.aimZ=victim.z;
         return;
     }
     const tracking = enemy.role==='sniper' ? .085 : .20;
-    enemy.aimX+=(player.x-enemy.aimX)*tracking;
-    enemy.aimY+=(player.y-.84-enemy.aimY)*tracking;
-    enemy.aimZ+=(player.z-enemy.aimZ)*tracking;
+    enemy.aimX+=(victim.x-enemy.aimX)*tracking;
+    enemy.aimY+=(heightOf(victim)-.26-enemy.aimY)*tracking;
+    enemy.aimZ+=(victim.z-enemy.aimZ)*tracking;
 }
 
-function shootRanged(enemy,spec) {
+function shootRanged(enemy,spec,victim=player) {
     const pose=enemyPose(enemy);
     const origin={x:enemy.x,y:pose.base+1.98*pose.scale,z:enemy.z};
     const dx=enemy.aimX-origin.x, dy=enemy.aimY-origin.y, dz=enemy.aimZ-origin.z;
@@ -1873,15 +2283,15 @@ function shootRanged(enemy,spec) {
     const cap=coverDistance(origin.x,origin.y,origin.z,direction,Math.min(128,spec.range+18));
     const ground=direction.y<-.001 ? -origin.y/direction.y : Infinity;
     const max=Math.min(ground,cap);
-    const feet=player.y-EYE_HEIGHT;
-    const hitbox={x:player.x,y:feet,z:player.z,w:1.45,d:1.45,h:2.64};
+    const feet=victim===player?player.y-EYE_HEIGHT:victim.lift;
+    const hitbox={x:victim.x,y:feet,z:victim.z,w:1.45,d:1.45,h:2.64};
     const hit=rayIntersectsBox(origin.x,origin.y,origin.z,direction.x,direction.y,direction.z,hitbox,max);
     const end=hit ?? max;
     tracers.push({from:origin,x:origin.x+end*direction.x,y:origin.y+end*direction.y,z:origin.z+end*direction.z,
         color:spec.accent,life:enemy.role==='sniper' ? .22 : .13});
     enemy.shotFlash=.12;
     playSound(enemy.role==='sniper' ? 'sniper' : 'enemy');
-    if(hit!==null && hit<max-.01) hurtPlayer(spec.damage);
+    if(hit!==null && hit<max-.01) squadDamage(victim,spec.damage,enemy);
 }
 
 function routeDirection(enemy,target,dt) {
@@ -2455,7 +2865,7 @@ function botShoot(enemy,target,level,profile) {
     enemy.shotFlash=.104;
     brain.magazine--;
     if(distance<53) playSound('enemy');
-    if(hit!==null && hit<maximum-.012) hurtPlayer(level.damage);
+    if(hit!==null && hit<maximum-.012) hurtPlayer(level.damage,enemy);
     return true;
 }
 
@@ -2487,7 +2897,10 @@ function updateDuelBot(enemy,dt) {
         brain.reloadAt=0;
     }
     const contact=botObserve(enemy,profile);
-    const move=botMovement(enemy,level,profile,contact);
+    const outside=decisive && Math.hypot(enemy.x-decisive.x,enemy.z-decisive.z)>decisive.radius*.72;
+    const move=outside ? botRoute(enemy,decisive,1.30) : decisive && !contact.visible ?
+        {x:0,z:0,pace:0} : botMovement(enemy,level,profile,contact);
+    if(decisive && brain.phase!=='open') botPhase(enemy,'open');
     const norm=Math.max(1,Math.hypot(move.x,move.z));
     const stride=move.pace*enemy.speed*dt;
     const previousX=enemy.x,previousZ=enemy.z;
@@ -2561,10 +2974,15 @@ function updateCombatant(enemy,dt) {
         return;
     }
     const spec=enemyClasses[enemy.role];
-    const toward=horizontalDirection(enemy.x,enemy.z,player.x,player.z);
+    const victim=enemy.windup>0 && enemy.victim?.hp>0 ? enemy.victim : zombieVictim(enemy);
+    enemy.victim=victim;
+    const toward=horizontalDirection(enemy.x,enemy.z,victim.x,victim.z);
     const distance=toward.distance;
-    const melee=enemy.role==='runner';
-    const visible=lineOfFire(enemy,melee ? 3.5 : spec.range);
+    const melee=spec.weapon==='knife';
+    const reach=spec.reach ?? (enemy.role==='titan'?4.05:enemy.role==='brute'?3.15:2.5);
+    const range=melee?reach+.9:spec.range;
+    const visible=victim===player?lineOfFire(enemy,range):squadSight(enemy,victim,range);
+    tickZombieTrait(enemy,spec,distance,visible,dt);
 
     if(melee) {
         if(enemy.windup>0) {
@@ -2572,26 +2990,26 @@ function updateCombatant(enemy,dt) {
             if(enemy.windup<=0) {
                 enemy.windup=0;
                 enemy.slash=.24;
-                enemy.attack=.82;
+                enemy.attack=spec.gap || .82;
                 playSound('swing');
-                if(distance<2.85 && visible && player.y<4.35) hurtPlayer(14);
+                if(distance<reach+.35 && visible && (victim!==player || player.y<(enemy.role==='titan'?5:4.35))) squadDamage(victim,spec.damage || 14,enemy);
             }
-        } else if(enemy.attack===0 && distance<2.5 && visible) {
-            enemy.windup=.35;
+        } else if(enemy.attack===0 && distance<reach && visible) {
+            enemy.windup=spec.aim || .35;
         }
     } else if(visible) {
         const aimDuration=spec.aim;
         if(enemy.windup>0) {
             enemy.windup-=dt;
-            if(enemy.role!=='sniper' || enemy.windup>.41) aimPoint(enemy,false);
+            if(enemy.role!=='sniper' || enemy.windup>.41) aimPoint(enemy,false,victim);
             if(enemy.windup<=0) {
                 enemy.windup=0;
-                shootRanged(enemy,spec);
+                shootRanged(enemy,spec,victim);
                 enemy.attack=spec.gap+Math.random()*.22;
             }
         } else if(enemy.attack===0) {
             enemy.windup=aimDuration;
-            aimPoint(enemy,true);
+            aimPoint(enemy,true,victim);
         }
     } else {
         enemy.windup=0;
@@ -2600,6 +3018,8 @@ function updateCombatant(enemy,dt) {
 
     let move;
     let speed=enemy.speed;
+    if(spec.rage && enemy.hp<enemy.maxHp*.5) speed*=1.48;
+    if(spec.rush && distance>3 && distance<13 && squadSight(enemy,victim,14)) speed*=spec.rush;
     if(melee && ((distance<1.7 && visible) || enemy.windup>0)) {
         move={x:0,z:0};
     } else if(!melee && visible && distance<(enemy.role==='sniper' ? 66 : 30)) {
@@ -2609,9 +3029,10 @@ function updateCombatant(enemy,dt) {
         move={x:toward.x*push-toward.z*side,z:toward.z*push+toward.x*side};
         if(enemy.windup>0) speed*=enemy.role==='sniper' ? .10 : .55;
     } else {
-        move=routeDirection(enemy,player,dt);
+        move=routeDirection(enemy,victim,dt);
     }
-    let mx=move.x, mz=move.z;
+    const weave=spec.weave && distance>3 ? Math.sin(enemy.age*4)*spec.weave : 0;
+    let mx=move.x-toward.z*weave, mz=move.z+toward.x*weave;
     for(const other of enemies) {
         if(other===enemy) continue;
         const gap=horizontalDirection(other.x,other.z,enemy.x,enemy.z);
@@ -3016,7 +3437,7 @@ function showEnemy(enemy) {
         const muzzle=enemyOrigin(enemy);
         lineWorld(muzzle,{x:enemy.aimX,y:enemy.aimY,z:enemy.aimZ},'#f0a9ff7f',1.3);
     }
-    if(enemy.hitFlash===0 && enemy.hp===enemy.maxHp && !isDuel() && enemy.stun===0) return;
+    if(enemy.hitFlash===0 && enemy.hp===enemy.maxHp && !isDuel() && !enemy.team && enemy.role!=='fbi' && enemy.stun===0) return;
     const width=clamp(950/marker.z,25,65);
     ctx.fillStyle='#111f27e0';
     ctx.fillRect(marker.x-width/2-2,marker.y-2,width+4,8);
@@ -3024,17 +3445,26 @@ function showEnemy(enemy) {
     ctx.fillRect(marker.x-width/2,marker.y,width*enemy.hp/enemy.maxHp,4);
 }
 
-function drawScene() {
+function drawScene(cinematic=false) {
     const pitch = player.pitch + recoilPitch;
-    camera = {sy: Math.sin(player.yaw), cy: Math.cos(player.yaw), sp: Math.sin(pitch), cp: Math.cos(pitch),
-        scale: canvas.height / 2 / Math.tan(fov * Math.PI / 360)};
+    const frame = Math.min(canvas.height,canvas.width*1.28);
+    const yaw=player.yaw+(cinematic?0:recoilYaw);
+    camera = {sy: Math.sin(yaw), cy: Math.cos(yaw), sp: Math.sin(pitch), cp: Math.cos(pitch),
+        scale: frame / 2 / Math.tan(fov * Math.PI / 360)};
     const horizon = canvas.height / 2 + Math.tan(pitch) * camera.scale;
     drawGround(horizon);
+    if(isFrontline() && front) renderFrontZones();
+    else if(state.mode==='duel') renderDecisivePoint();
 
     for (const box of obstacles) if (box.style === 'wall') drawBox(box);
     for (const box of obstacles) if (box.style !== 'wall') groundShadow(box.x, box.z, box.w * .64, box.d * .64);
-    const visibleFighters=isDuel()?enemies.filter(canSeeFighter):enemies;
-    for(const enemy of visibleFighters) groundShadow(enemy.x,enemy.z,.96,.75);
+    const units=cinematic ? [] : allies.length ? [...enemies,...allies.filter(unit=>unit.hp>0)] : enemies;
+    const visibleFighters=isDuel()?units.filter(canSeeFighter):isFrontline()?
+        units.filter(unit=>Math.hypot(unit.x-player.x,unit.z-player.z)<125):units;
+    for(const enemy of visibleFighters) {
+        const size=enemyClasses[enemy.role].scale || 1;
+        groundShadow(enemy.x,enemy.z,.96*size,.75*size);
+    }
     for (const pickup of pickups) groundShadow(pickup.x, pickup.z, .68, .60);
 
     const drawables = [];
@@ -3042,7 +3472,8 @@ function drawScene() {
         const depth = cameraPoint(x, height, z).z;
         drawables.push({depth, draw});
     }
-    for(const box of obstacles) if(box.style!=='wall') queue(box.x,box.z,box.y+box.h/2,()=>drawBox(box));
+    for(const box of obstacles) if(box.style!=='wall' && (!isFrontline() ||
+        Math.hypot(box.x-player.x,box.z-player.z)<195)) queue(box.x,box.z,box.y+box.h/2,()=>drawBox(box));
     for(const item of activeMap.decor || []) queue(item.x,item.z,item.y+item.h/2,()=>drawBox(item));
     for(const enemy of visibleFighters) queue(enemy.x,enemy.z,1.8+enemy.lift,()=>showEnemy(enemy));
     for (const pickup of pickups) {
@@ -3104,14 +3535,25 @@ function drawEffects() {
 }
 
 function tickVisuals(dt) {
+    tickCombatCues(dt);
     targetTimer=Math.max(0,targetTimer-dt);
     if(!targetTimer) el('target-hud').hidden=true;
     for(let i=hitLabels.length-1;i>=0;i--) {
         hitLabels[i].life-=dt;
         if(hitLabels[i].life<=0) hitLabels.splice(i,1);
     }
-    recoilPitch *= Math.exp(-dt * 12);
-    recoilOffset *= Math.exp(-dt * 13);
+    const animation=gunMotion[currentWeapon().model];
+    recoilPitch *= Math.exp(-dt * (animation?.returnRate || 12)*.80);
+    recoilYaw *= Math.exp(-dt * (animation?.returnRate || 12)*.85);
+    recoilOffset *= Math.exp(-dt * (animation?.returnRate || 13));
+    shotClock+=dt;
+    boltTravel *= Math.exp(-dt * (animation?.returnRate || 13)*.9);
+    aimBlend+=(Number(isScoped)-aimBlend)*(1-Math.exp(-dt*18));
+    for(let index=casings.length-1;index>=0;index--) {
+        const casing=casings[index];
+        casing.time+=dt;
+        if(casing.time>.44) casings.splice(index,1);
+    }
     muzzleFlash = Math.max(0, muzzleFlash - dt);
     hitTimer = Math.max(0, hitTimer - dt);
     damageTimer = Math.max(0, damageTimer - dt);
@@ -3120,7 +3562,7 @@ function tickVisuals(dt) {
     el('damage-flash').style.opacity = damageTimer * 3.1;
     if (!toastTimer) toastEl.style.opacity = '0';
     crosshair.style.setProperty('--spread', (isScoped ? .69 : 1) + recoilPitch * 6 + moving * .18);
-    const targetFov = isScoped ? currentWeapon().zoomFov : 70 + (player.dashLeft > 0 ? 6 : 0);
+    const targetFov = isScoped ? currentWeapon().zoomFov : hipFieldOfView() + (player.dashLeft > 0 ? 6 : 0);
     fov += (targetFov - fov) * (1 - Math.exp(-dt * 13));
     for (let i = tracers.length - 1; i >= 0; i--) {
         tracers[i].life -= dt;
@@ -3208,78 +3650,171 @@ function drawMesh(parts,transform,outline='#0718204f') {
 }
 
 const modelCache=new Map();
-const modelProfiles={
-    rifle:{side:.43,stock:1.34,front:1.41,receiver:.51,mag:.62},
-    carbine:{side:.39,stock:1.17,front:1.16,receiver:.40,mag:.62},
-    heavy:{side:.56,stock:1.42,front:1.69,receiver:.56,mag:.67},
-    shotgun:{side:.53,stock:1.41,front:1.55,receiver:.45,mag:.10},
-    sniper:{side:.45,stock:1.48,front:1.98,receiver:.48,mag:.49},
-    smg:{side:.40,stock:.91,front:.98,receiver:.37,mag:.66},
-    pistol:{side:.31,stock:.46,front:.85,receiver:.35,mag:.17},
-    handcannon:{side:.39,stock:.49,front:1.03,receiver:.42,mag:.20}
+const gunSilhouettes={
+    rifle:{body:[.46,.37,.93],finish:'#455d65',receiver:'#6b8b90',reach:1.56,optics:'reflex',feed:'curve',stock:'frame'},
+    carbine:{body:[.38,.31,.83],finish:'#395466',receiver:'#5b778a',reach:1.17,optics:'iron',feed:'straight',stock:'slim'},
+    heavy:{body:[.55,.40,1.12],finish:'#524956',receiver:'#847480',reach:1.84,optics:'reflex',feed:'straight',stock:'full'},
+    shotgun:{body:[.50,.34,.79],finish:'#744c48',receiver:'#96716a',reach:1.51,optics:'bead',feed:'tube',stock:'full'},
+    sniper:{body:[.48,.36,1.16],finish:'#4c4a6b',receiver:'#8381a0',reach:2.03,optics:'scope',feed:'straight',stock:'frame'},
+    smg:{body:[.38,.46,.69],finish:'#355152',receiver:'#6a9b87',reach:.91,optics:'iron',feed:'through',stock:'slim'},
+    pistol:{body:[.28,.25,.64],finish:'#426274',receiver:'#7395ad',reach:.65,optics:'iron',feed:'through'},
+    handcannon:{body:[.38,.29,.69],finish:'#745451',receiver:'#b68c76',reach:.89,optics:'bead',feed:'cylinder'},
+    lmg:{body:[.62,.52,1.15],finish:'#4e574e',receiver:'#849273',reach:1.85,optics:'reflex',feed:'box',stock:'full'}
+};
+const gunMotion={
+    rifle:{flash:.052,returnRate:15,bolt:.18,shake:1,flashSize:1,shell:'#ffd48b'},
+    carbine:{flash:.041,returnRate:17,bolt:.15,shake:.8,flashSize:.78,shell:'#ffe1a9'},
+    heavy:{flash:.070,returnRate:12,bolt:.26,shake:1.12,flashSize:1.14,shell:'#ffc568'},
+    shotgun:{flash:.082,returnRate:9,bolt:.47,shake:1.30,flashSize:1.40,shell:'#ed835b'},
+    sniper:{flash:.087,returnRate:8,bolt:.33,shake:1.35,flashSize:1.24,shell:'#ffd896'},
+    smg:{flash:.035,returnRate:19,bolt:.12,shake:.62,flashSize:.65,shell:'#ffe49b'},
+    pistol:{flash:.046,returnRate:16,bolt:.20,shake:.74,flashSize:.77,shell:'#ffe2ae'},
+    handcannon:{flash:.072,returnRate:11,bolt:.08,shake:1.08,flashSize:1.14,shell:'#ffbd70'},
+    lmg:{flash:.063,returnRate:11,bolt:.19,shake:1.11,flashSize:1.08,shell:'#ffdb80'}
 };
 
 function modelWeapon(name,accent,mod='stock') {
     const key=[name,accent,mod].join('/');
     if(modelCache.has(key)) return modelCache.get(key);
-    const p=modelProfiles[name];
-    const pistol=name==='pistol' || name==='handcannon';
-    const shotgun=name==='shotgun';
-    const body='#425468', steel='#70808b', dark='#243445', grip='#344452';
-    const parts=[
-        cuboid(0,0,0,p.side,p.receiver,.88,body,0,0,steel),
-        cuboid(0,p.receiver*.21,-.16,p.side*.93,p.receiver*.46,.74,steel,0,0,'#9faeb6'),
-        cuboid(0,-.42,.28,p.side*.69,.63,.30,grip,.19),
-        cuboid(0,-.18,.10,p.side*.53,.09,.51,dark),
-        cuboid(-p.side*.51,.021,.02,.045,.073,.63,accent),
-        cuboid(p.side*.51,.021,.02,.045,.073,.63,accent),
-        cuboid(0,p.receiver*.61,.26,.11,.16,.15,dark,0,0,accent)
-    ];
-    if(pistol) {
-        parts.push(
-            cuboid(0,.025,-.44,p.side*.92,p.receiver*.68,p.front*.82,steel),
-            cuboid(0,.06,-p.front,.10,.114,.12,accent),
-            octagon(0,.02,-p.front+.04,p.side*.23,.23,dark),
-            octagon(0,.02,-p.front-.085,p.side*.151,.018,'#101b23')
-        );
-        for(let i=0;i<5;i++) {
-            const z=.38-i*.084;
-            parts.push(cuboid(-p.side*.51,.092,z,.042,.16,.026,dark,.12));
-            parts.push(cuboid(p.side*.51,.092,z,.042,.16,.026,dark,.12));
-        }
+    const shape=gunSilhouettes[name];
+    const [width,height,length]=shape.body;
+    const {reach,finish,receiver,feed,stock,optics}=shape;
+    const dark='#263441', steel='#91a0a7', black='#131f29';
+    const parts=[];
+    const block=(x,y,z,w,h,d,color,pitch=0,top,slide)=>
+        parts.push({...cuboid(x,y,z,w,h,d,color,pitch,0,top),slide});
+    const tube=(x,y,z,r,d,color,slide)=>parts.push({...octagon(x,y,z,r,d,color),slide});
+    const hand=name==='pistol' || name==='handcannon';
+
+    block(0,0,0,width,height,length,finish,0,receiver);
+    block(0,height*.44,-.05,width*.86,height*.33,length*.87,receiver,-.04,steel,hand?'bolt':undefined);
+    block(0,-height*.49,.09,width*.9,.095,length*.82,dark);
+    block(.085,-.37,.29,width*.62,.56,.29,dark,.23,receiver);
+    block(0,-.34,.045,width*.59,.06,.34,dark);
+    block(0,-.26,-.11,width*.56,.19,.049,dark);
+    block(width*.5,.001,.11,.026,.086,.33,accent,0,steel);
+    block(-width*.5,.001,.11,.026,.086,.33,accent);
+    block(width*.49,.104,-.12,.024,.15,.25,black,0,undefined,'bolt');
+    block(width*.56,.129,-.05,.116,.065,.105,steel,0,undefined,'bolt');
+
+    if(stock==='frame') {
+        block(0,.055,.65,width*.70,.13,.45,dark);
+        block(0,-.17,.78,width*.68,.10,.36,finish,-.27);
+        block(0,-.066,1.00,width*.85,.40,.12,receiver,.11);
+        block(0,-.072,1.073,width*.89,.42,.06,black,.11);
+    } else if(stock==='full') {
+        block(0,-.069,.72,width*.89,.28,.51,finish,-.15,receiver);
+        block(0,-.12,1.01,width,.47,.19,receiver,.11,dark);
+        block(0,-.13,1.12,width,.48,.065,black,.11);
+    } else if(stock==='slim') {
+        for(const side of [-1,1]) block(side*width*.33,.008,.69,.075,.105,.48,steel);
+        block(0,-.058,.955,width*.81,.31,.092,dark,.11);
+    }
+    const barrelY=hand?.075:.038;
+    if(feed==='tube') {
+        tube(0,barrelY,-.95,.127,1.02,steel);
+        tube(0,-.115,-.98,.102,.79,dark);
+        block(0,-.12,-1.04,.41,.19,.54,finish,0,receiver,'pump');
+        for(let i=0;i<4;i++) block(0,-.128,-.88-i*.09,.434,.19,.048,receiver,0,undefined,'pump');
+    } else if(feed==='cylinder') {
+        tube(0,barrelY,-.19,.24,.39,receiver);
+        for(const side of [-1,1]) block(side*.202,.096,-.2,.046,.146,.29,steel);
+        block(0,barrelY,-.62,.29,.22,.54,finish,0,receiver);
+        tube(0,barrelY,-.71,.105,.43,steel);
     } else {
-        const handguard=p.front*.56;
-        const wood=shotgun ? '#8c5143' : body;
-        const barrel=name==='heavy' ? .12 : name==='sniper' ? .105 : .09;
-        const magLength=p.mag*(mod==='extended' ? 1.35 : mod==='quick' ? .78 : 1);
-        parts.push(
-            cuboid(0,-.017,-p.front*.49,p.side*.87,.30,handguard,wood,0,0,steel),
-            octagon(0,.025,-p.front*.70,barrel,p.front*.64,steel),
-            octagon(0,.025,-p.front*1.04,barrel*1.37,.25,dark),
-            octagon(0,.025,-p.front*1.04-.137,barrel*.66,.016,'#111a20'),
-            cuboid(0,-.01,p.stock*.60,p.side*.70,.21,p.stock*.55,dark,-.09),
-            cuboid(0,-.06,p.stock*.96,p.side*.73,.52,.17,grip,.10,0,accent),
-            cuboid(0,-.19,p.stock*.98,p.side*.76,.10,.15,accent),
-            cuboid(0,.21,-p.front*.75,.095,.22,.11,dark,0,0,accent)
-        );
-        if(!shotgun) parts.push(cuboid(0,-.18-magLength*.5,-.20,p.side*.74,magLength,.38,dark,.16),
-            cuboid(0,-.19-magLength,-.19,p.side*.77,.08,.39,mod==='extended' ? accent : steel,.16));
-        if(shotgun) parts.push(octagon(0,-.13,-p.front*.70,.105,p.front*.53,dark));
-        if(mod==='steady') parts.push(cuboid(0,-.27,-p.front*.56,p.side*.37,.29,.20,accent,-.15));
-        for(let i=0;i<5;i++) {
-            const z=-p.front*.23-i*handguard/6;
-            parts.push(cuboid(-p.side*.45,.012,z,.055,.085,.058,shotgun ? '#e39467' : accent),
-                cuboid(p.side*.45,.012,z,.055,.085,.058,shotgun ? '#e39467' : accent));
+        tube(0,barrelY,-reach*.72,name==='sniper'?.088:.084,reach*.74,steel);
+        if(hand) block(0,.081,-reach*.55,width,.177,reach*.72,receiver,0,steel,'bolt');
+        else {
+            const handguard=reach*.53;
+            block(0,.003,-reach*.49,width*.82,height*.74,handguard,finish,0,receiver);
+            for (const side of [-1,1]) for(let i=0;i<4;i++) {
+                block(side*width*.418,.035,-reach*.31-i*reach*.08,.034,.054,reach*.052,i*.023,i===3?accent:black);
+            }
         }
     }
-    if(name==='sniper') {
-        parts.push(cuboid(0,.34,-.19,.16,.24,.62,dark),octagon(0,.49,-.37,.17,.99,steel),
-            octagon(0,.49,.16,.23,.25,dark),octagon(0,.49,.296,.15,.024,accent),
-            octagon(0,.49,-.89,.22,.24,dark),octagon(0,.49,-1.02,.143,.024,'#8ad1e9'));
+    const collar=name==='sniper'?.16:name==='shotgun'?.15:name==='handcannon'?.125:.114;
+    tube(0,barrelY,-reach,collar,name==='smg'?.24:.155,dark);
+    tube(0,barrelY,-reach-.083,collar*.66,.018,black);
+    if (feed==='box') {
+        block(.055,-.41,-.25,width*1.27,.42,.67,receiver,0,accent,'mag');
+        block(.055,-.65,-.25,width*1.34,.065,.71,dark,0,undefined,'mag');
+        for(let i=0;i<4;i++) block(.055-width*.645,-.38,-.46+i*.134,.035,.25,.04,finish,0,undefined,'mag');
+    } else if(feed!=='tube' && feed!=='cylinder') {
+        const magHeight=(hand?.24:feed==='through'?.65:.47)*(mod==='extended'?1.32:mod==='quick'?.83:1);
+        const center=hand || feed==='through'?.24:-.23;
+        const curve=feed==='curve'?.25:.04;
+        block(0,-.17-magHeight/2,center,width*.72,magHeight,.28,black,curve,undefined,'mag');
+        block(0,-.19-magHeight,center-.05,width*.81,.078,.31,mod==='extended'?accent:receiver,curve,undefined,'mag');
     }
-    const mesh={parts,tip:[0,.025,pistol ? -p.front-.15 : -p.front*1.04-.17]};
+
+    if(optics==='scope') {
+        block(0,.29,-.30,.22,.14,.09,dark);
+        block(0,.29,.23,.22,.14,.09,dark);
+        tube(0,.46,-.23,.125,1.01,receiver);
+        tube(0,.46,-.77,.222,.24,dark);
+        tube(0,.46,-.90,.173,.025,'#51a7bb');
+        tube(0,.46,.32,.169,.27,dark);
+        tube(0,.46,.469,.119,.027,'#419b9d');
+        block(0,.613,-.19,.17,.09,.16,steel);
+        block(.168,.46,-.21,.108,.142,.13,receiver);
+    } else if(optics==='reflex') {
+        block(0,.24,-.08,.28,.10,.37,dark);
+        block(0,.411,-.12,.255,.052,.084,steel);
+        for(const side of [-1,1]) block(side*.109,.34,-.12,.043,.18,.085,receiver);
+        block(0,.331,-.126,.034,.039,.057,accent);
+    } else {
+        block(0,height*.58,hand?.19:.29,width*.63,.068,.09,dark);
+        block(0,barrelY+.13,-reach*.78,.076,.13,.092,receiver,0,accent);
+    }
+    if (mod==='steady' || name==='lmg') {
+        block(0,-.23,-reach*.50,.17,.28,.25,dark,-.24,receiver);
+        if(name==='lmg') for(const side of [-1,1]) block(side*.32,-.235,-1.28,.09,.44,.13,steel,-.29);
+    }
+    const mesh={parts,tip:[0,barrelY,-reach-.108]};
     modelCache.set(key,mesh);
     return mesh;
+}
+
+let reportNoise=null;
+function shotFeedback(weapon) {
+    const motion=gunMotion[weapon.model];
+    const brace=player.rest?.38:1;
+    recoilOffset=Math.min(45,recoilOffset+weapon.recoilKick*motion.shake*brace);
+    const stability=(isScoped?.72:1)*brace;
+    const buildup=weapon.automatic ? 1+Math.min(.44,recoilPitch*5) : 1;
+    const kick=weapon.recoilPitch*1.16*stability*buildup;
+    recoilPitch=Math.min(.148,recoilPitch+kick);
+    recoilYaw=clamp(recoilYaw+kick*.27*Math.sin(state.shots*1.9),-.052,.052);
+    boltTravel=motion.bolt;
+    muzzleFlash=motion.flash;
+    shotClock=0;
+    if(casings.length<9) casings.push({time:0,side:.12+Math.random()*.12,color:motion.shell});
+    playSound(weapon.sound);
+    playReport(weapon.model);
+}
+
+function playReport(model) {
+    if(muted || !audioContext || audioContext.state!=='running') return;
+    if(!reportNoise) {
+        const length=Math.ceil(audioContext.sampleRate*.18);
+        reportNoise=audioContext.createBuffer(1,length,audioContext.sampleRate);
+        const samples=reportNoise.getChannelData(0);
+        for(let n=0;n<samples.length;n++) samples[n]=Math.random()*2-1;
+    }
+    const heavy=['shotgun','sniper','handcannon','lmg'].includes(model);
+    const now=audioContext.currentTime;
+    const sound=audioContext.createBufferSource(), filter=audioContext.createBiquadFilter(), gain=audioContext.createGain();
+    sound.buffer=reportNoise;
+    filter.type='lowpass';
+    filter.frequency.setValueAtTime(heavy?2400:3800,now);
+    filter.frequency.exponentialRampToValueAtTime(heavy?190:560,now+.085);
+    gain.gain.setValueAtTime(heavy?.23:.13,now);
+    gain.gain.exponentialRampToValueAtTime(.002,now+(heavy?.13:.073));
+    sound.connect(filter);
+    filter.connect(gain);
+    gain.connect(audioContext.destination);
+    sound.start();
+    sound.stop(now+.15);
 }
 
 function gadgetParts(weapon) {
@@ -3309,9 +3844,9 @@ function enemyMesh(enemy) {
     const armor=enemy.stun>0 ? '#705fb2' : spec.armor;
     const accent=spec.accent;
     const sniper=enemy.role==='sniper';
-    const runner=enemy.role==='runner';
+    const runner=spec.weapon==='knife';
     const gait=Math.sin(enemy.stride)*.32;
-    const bladeUp=runner ? (enemy.windup>0 ? (1-enemy.windup/.35)*.86 : enemy.slash>0 ? enemy.slash/.24*.67 : 0) : 0;
+    const bladeUp=runner ? (enemy.windup>0 ? (1-enemy.windup/(spec.aim || .35))*.86 : enemy.slash>0 ? enemy.slash/.24*.67 : 0) : 0;
     const parts=[
         cuboid(-.36,.59,gait,.52,1.03,.63,armor,gait*.49),
         cuboid(.36,.59,-gait,.52,1.03,.63,armor,-gait*.49),
@@ -3331,7 +3866,11 @@ function enemyMesh(enemy) {
     for(const side of [-1,1]) {
         parts.push(cuboid(side*.37,2.99,-.47,.28,.19,.049,'#162a2b'),
             cuboid(side*.25,2.99,-.504,.095,.10,.045,accent));
-        if(!runner) parts.push(cuboid(side*.84,2.06,-.02,.42,.41,.54,shirt),
+        if(enemy.onRope) {
+            parts.push(cuboid(side*.71,2.45,.02,.31,.69,.34,shirt),
+                cuboid(side*.54,2.8,-.13,.26,.58,.26,armor,.28),
+                cuboid(side*.50,3.06,-.31,.25,.24,.26,skin));
+        } else if(!runner) parts.push(cuboid(side*.84,2.06,-.02,.42,.41,.54,shirt),
             cuboid(side*.72,1.91,-.37,.33,.34,.68,armor,-.12),
             cuboid(side*.47,1.98,-.65,.27,.25,.30,skin));
     }
@@ -3348,6 +3887,34 @@ function enemyMesh(enemy) {
     } else {
         parts.push(cuboid(0,3.27,.03,1.09,.21,.96,enemy.role==='gunner' ? '#b6862e' : armor),
             cuboid(0,3.18,-.46,1.04,.15,.23,accent));
+    }
+    if(enemy.role==='target') {
+        parts.push(cuboid(0,1.83,-.47,1.23,1.07,.12,'#122432'),
+            cuboid(0,1.83,-.56,.67,.67,.10,accent),
+            cuboid(0,1.83,-.62,.31,.31,.07,'#173249'));
+        return parts;
+    }
+    if(enemy.role==='brute' || bossZombies.includes(enemy.role) || spec.guard) {
+        for(const side of [-1,1]) parts.push(cuboid(side*.83,2.14,0,.60,.53,.73,armor,0,0,accent));
+        parts.push(cuboid(0,3.34,0,1.18,.24,.99,armor,0,0,accent));
+    }
+    if(spec.heal || spec.blast || spec.split) {
+        parts.push(cuboid(0,1.81,-.464,.64,.43,.13,spec.accent,0,0,'#fff2cf'),
+            cuboid(0,1.81,-.56,.16,.25,.09,armor));
+    }
+    if(enemy.role==='fbi') {
+        parts.push(cuboid(0,3.31,0,1.14,.26,1.03,armor,0,0,'#5882a1'),
+            cuboid(0,2.98,-.51,.86,.16,.12,'#7ab9d4',0,0,'#b3e4f0'),
+            cuboid(0,1.84,-.462,.72,.29,.094,'#14263a'));
+        for(const [x,y,w,h] of [[-.24,1.84,.029,.168],[-.185,1.915,.12,.028],[-.198,1.85,.093,.026],
+            [-.045,1.84,.028,.168],[.008,1.907,.112,.027],[.008,1.84,.112,.027],[.008,1.768,.112,.027],[.060,1.84,.027,.145],
+            [.201,1.84,.029,.168],[.201,1.914,.113,.027],[.201,1.768,.113,.027]]) {
+            parts.push(cuboid(x,y,-.52,w,h,.035,'#dff5ff'));
+        }
+    }
+    if(enemy.onRope) {
+        parts.push(cuboid(.05,1.74,.66,.22,.27,.81,'#293e4e',.47,0,accent));
+        return parts;
     }
     const model=enemy.modelName || spec.weapon;
     const equipment=runner ? bladeMesh() : model==='gadget' ? gadgetParts({color:accent}) : modelWeapon(model,accent).parts;
@@ -3373,7 +3940,7 @@ function renderEnemy(enemy) {
     const cos=Math.cos(enemy.yaw),sin=Math.sin(enemy.yaw);
     const origin=cameraPoint(enemy.x,pose.base+1.8,enemy.z);
     if(origin.z<-.5 || Math.abs(origin.x)>Math.max(3.5,origin.z*(canvas.width/(2*camera.scale)) + 3.5)) return;
-    const transform=(x,y,z)=>cameraPoint(enemy.x+x*cos-z*sin,pose.base+y*pose.scale,enemy.z+x*sin+z*cos);
+    const transform=(x,y,z)=>cameraPoint(enemy.x+(x*cos-z*sin)*pose.width,pose.base+y*pose.scale,enemy.z+(x*sin+z*cos)*pose.width);
     drawMesh(enemyMesh(enemy),transform);
     if(enemy.shotFlash>0) {
         const barrel=enemyOrigin(enemy);
@@ -3382,7 +3949,7 @@ function renderEnemy(enemy) {
     }
     if(enemy.windup>0 && inGame()) {
         const point=projectPoint(enemy.x,pose.base+3.77*pose.scale,enemy.z);
-        if(point && enemy.role!=='runner') {
+        if(point) {
             paintMuzzle(point,enemyClasses[enemy.role].accent,.66,clamp(camera.scale/(point.z+1)*.13,2,10));
         }
     }
@@ -3403,23 +3970,29 @@ function paintMuzzle(point,color,alpha,size) {
 
 function drawGun() {
     muzzlePosition=null;
-    if(!inGame()) return;
+    if(!inGame() || player.hp<=0) return;
     const weapon=currentWeapon();
     if(isScoped && weapon.model==='sniper') return;
     const reloadAngle=reloadLeft>0 ? Math.sin(reloadLeft/weapon.reloadTime*Math.PI) : 0;
     const widthBias=canvas.width/canvas.height;
-    const aim=isScoped ? 1 : 0;
+    const aim=aimBlend;
+    const motion=gunMotion[weapon.model];
+    const blend=(from,to)=>from+(to-from)*aim;
+    const animationPhase=reloadLeft>0 && !weapon.gadget ? 1-reloadLeft/weapon.reloadTime : 0;
+    const magDrop=reloadLeft>0?Math.max(0,1-Math.abs(animationPhase-.53)/.34)*.51:0;
     const equipDrop=equipLeft>0 ? equipLeft/.19 : 0;
     const bob=moving*.017;
-    const startX=(aim ? .04 : clamp(widthBias*.34,.24,.62))+Math.cos(bobTimer)*bob;
-    const startY=(aim ? -.30 : mobile ? -.78 : -.88)+Math.sin(bobTimer)*bob-reloadAngle*.63-equipDrop*.53-recoilOffset*.0027;
-    const startZ=1.56+recoilOffset*.0045;
-    const heading=aim ? .023 : -.24;
+    const startX=blend(clamp(widthBias*.34,.24,.62),.038)+Math.cos(bobTimer)*bob;
+    const startY=blend(mobile?-.83:-.88,widthBias<.85?-.61:-.34)+Math.sin(bobTimer)*bob-reloadAngle*.63-equipDrop*.53-recoilOffset*.0027;
+    const startZ=(widthBias<.85 ? 1.94 : 1.68)+recoilOffset*.0045;
+    const heading=blend(-.24,.023);
     const roll=-reloadAngle*.35+recoilOffset*.0014;
     const pitch=.047+recoilOffset*.0025+reloadAngle*.10;
     const cr=Math.cos(roll), sr=Math.sin(roll), cs=Math.cos(heading), sn=Math.sin(heading);
     const cp=Math.cos(pitch), sp=Math.sin(pitch);
-    const scale=aim ? .88 : .81;
+    const scale=widthBias<.85 ? .73 : blend(.81,.84);
+    const sceneScale=camera.scale;
+    camera.scale=Math.min(sceneScale,canvas.height*.91,canvas.width*.98);
     const point=(x,y,z)=>{
         x*=scale; y*=scale; z*=scale;
         const y1=y*cp-z*sp, z1=y*sp+z*cp;
@@ -3435,30 +4008,769 @@ function drawGun() {
         cuboid(-.37,-.49,-.19,.45,.37,.81,'#29424b',-.56,-.24),
         cuboid(-.36,-.43,-.34,.44,.36,.13,'#426f70',-.56,-.24)
     ];
-    drawMesh([...mesh.parts,...hands],point,'#05182188');
+    const pump=weapon.model==='shotgun' ? Math.sin(Math.PI*clamp((shotClock-.025)/.31,0,1))*.39 : 0;
+    const animated=mesh.parts.map(part=>{
+        if(part.slide==='bolt') return {...part,z:part.z+boltTravel};
+        if(part.slide==='mag' && magDrop>0) return {...part,y:part.y-magDrop,z:part.z+magDrop*.24};
+        if(part.slide==='pump' && pump>0) return {...part,z:part.z+pump};
+        return part;
+    });
+    drawMesh([...animated,...hands],point,'#07141f9c');
     const tip=point(...mesh.tip);
     muzzlePosition=tip.z>NEAR ? projected(tip) : null;
-    if(muzzleFlash>0 && !weapon.gadget) {
-        paintMuzzle(muzzlePosition,weapon.color,muzzleFlash/.055,clamp(canvas.height*.025,10,26));
+    camera.scale=sceneScale;
+    if(muzzleFlash>0 && motion) {
+        const size=clamp(canvas.height*.028,8,23)*motion.flashSize;
+        paintMuzzle(muzzlePosition,'#ffae60',muzzleFlash/motion.flash,size);
+        if(muzzlePosition) {
+            ctx.save();
+            ctx.translate(muzzlePosition.x,muzzlePosition.y);
+            ctx.rotate(shotClock*24+.34);
+            ctx.globalAlpha=clamp(muzzleFlash/motion.flash,0,1);
+            ctx.fillStyle='#fff6c5';
+            ctx.beginPath();
+            for(let arm=0;arm<12;arm++) {
+                const angle=arm*Math.PI/6;
+                const length=arm%2===0 ? size*.74 : size*.20;
+                ctx.lineTo(Math.cos(angle)*length,Math.sin(angle)*length);
+            }
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+        }
+    }
+    if(casings.length) {
+        const ref=point(.19,.075,-.01);
+        if(ref.z>NEAR) {
+            const ejection=projected(ref);
+            for(const casing of casings) {
+                const time=casing.time;
+                ctx.save();
+                ctx.translate(ejection.x+time*canvas.width*casing.side,ejection.y+canvas.height*(time*time*.82-time*.15));
+                ctx.rotate(time*14);
+                ctx.globalAlpha=clamp(1-time/.44,0,1);
+                ctx.fillStyle=casing.color;
+                ctx.fillRect(-2,-.9,4,1.8);
+                ctx.restore();
+            }
+        }
     }
 }
 
+const allies=[];
+const teams={
+    blue:{name:'藍隊',accent:'#69dbff',role:'blueUnit'},
+    red:{name:'紅隊',accent:'#ff8a7a',role:'redUnit'}
+};
+const frontlineStartTickets=180;
+let front=null;
+const isFrontline=()=>state.mode==='frontline';
+
+function heightOf(target) {
+    return target===player?player.y-.58:target.lift+1.8;
+}
+
+function squadSight(actor,target,range) {
+    const origin={x:actor.x,y:actor.lift+1.94,z:actor.z};
+    const dx=target.x-origin.x,dy=heightOf(target)-origin.y,dz=target.z-origin.z;
+    const size=Math.hypot(dx,dy,dz);
+    if(size>range) return false;
+    if(size<.02) return true;
+    return coverDistance(origin.x,origin.y,origin.z,{x:dx/size,y:dy/size,z:dz/size},size)>=size-.08;
+}
+
+function nearestVisible(actor,targets,range) {
+    let nearest=null, limit=range;
+    for(const target of targets) {
+        if(target.hp<=0) continue;
+        const distance=Math.hypot(target.x-actor.x,target.z-actor.z);
+        if(distance>=limit || !squadSight(actor,target,range)) continue;
+        nearest=target;
+        limit=distance;
+    }
+    return nearest;
+}
+
+function removeUnit(target,list) {
+    const index=list.indexOf(target);
+    if(index>=0) list.splice(index,1);
+}
+
+function newFrontUnit(team,index,x,z) {
+    const actor=newEnemy(x,z,100,8.15+(index%4)*.52,teams[team].role);
+    actor.team=team;
+    actor.index=index;
+    actor.attack=.4+index*.07;
+    actor.recheck=.35+index*.036;
+    actor.yaw=team==='blue'?0:Math.PI;
+    return actor;
+}
+
+function frontSpawn(team,index,forward=true) {
+    const sign=team==='blue'?1:-1;
+    const zone=front.zones[index%front.zones.length];
+    if(forward && zone.owner===team) {
+        const p={x:zone.x+(index%3-1)*3,z:zone.z+sign*27};
+        const rivals=team==='blue'?enemies:allies;
+        const nearbyPlayer=team==='red' && player.hp>0 && Math.hypot(player.x-p.x,player.z-p.z)<24;
+        if(!nearbyPlayer && !rivals.some(unit=>Math.hypot(unit.x-p.x,unit.z-p.z)<24) &&
+            !obstructed(p.x,0,p.z,PLAYER_RADIUS+.1)) return p;
+    }
+    return {x:((index%6)-2.5)*8,z:sign*(114+Math.floor(index/6)*7)};
+}
+
+function startFrontline() {
+    front={zones:activeMap.zones.map(zone=>({...zone,owner:null,capture:0,contested:false})),
+        tickets:{blue:frontlineStartTickets,red:frontlineStartTickets},
+        queue:[],hudIn:0,redeploy:0,playerDowns:0};
+    state.time=300;
+    for(const team of Object.keys(teams)) {
+        const roster=team==='blue'?allies:enemies;
+        for(let index=team==='blue'?1:0;index<12;index++) {
+            const spawn=frontSpawn(team,index,false);
+            roster.push(newFrontUnit(team,index,spawn.x,spawn.z));
+        }
+    }
+    resetPlayer(...activeMap.spawn);
+    toggleAutoFire(false);
+    state.phase='ready';
+    state.phaseTime=2.1;
+    state.countdown=null;
+    showRound('3','全面戰場 · 12 對 12');
+    showFrontHud(true);
+}
+
+function frontDown(unit) {
+    front.tickets[unit.team]=Math.max(0,front.tickets[unit.team]-2);
+    removeUnit(unit,unit.team==='blue'?allies:enemies);
+    front.queue.push({team:unit.team,index:unit.index,left:5.5+(unit.index%3)*.65});
+}
+
+function frontPlayerDown() {
+    if(front.redeploy) return;
+    front.tickets.blue=Math.max(0,front.tickets.blue-2);
+    front.playerDowns++;
+    front.redeploy=4;
+    setScope(false);
+    resetInput();
+    showRound('重新部署','隊友仍在爭奪據點','#91d9ff');
+}
+
+function squadDamage(target,damage,attacker=null) {
+    if(!target || target.hp<=0) return;
+    if(target===player) return hurtPlayer(damage,attacker);
+    target.hp=Math.max(0,target.hp-damage);
+    target.hitFlash=.15;
+    if(bossZombies.includes(target.role) && target.hp>0) updateBossHud();
+    if(target.hp>0) return;
+    addSparks(target.x,1.5,target.z,enemyClasses[target.role].accent,4);
+    if(isFrontline()) frontDown(target);
+    else if(target.role!=='fbi') {
+        removeUnit(target,enemies);
+        if(state.mode==='survival') {
+            zombieDeath(target);
+            if(bossZombies.includes(target.role)) updateBossHud();
+        }
+    }
+}
+
+function simpleReport(actor,target,accent,damage) {
+    const from={x:actor.x,y:actor.lift+1.94,z:actor.z};
+    const hit=target.hp>0 && Math.random()<.82;
+    const dx=target.x-actor.x,dz=target.z-actor.z;
+    const offset=hit?0:.5+Math.random()*1.1;
+    actor.shotFlash=.095;
+    if(tracers.length<55) tracers.push({from,x:target.x+offset,y:heightOf(target)+offset*.4,z:target.z+offset*.7,color:accent,life:.115});
+    if(hit) squadDamage(target,damage,actor);
+}
+
+function squadMove(actor,goal,speed,dt,neighbors) {
+    const motion=routeDirection(actor,goal,dt);
+    let x=motion.x,z=motion.z;
+    for(const other of neighbors) {
+        if(other===actor || other.hp<=0) continue;
+        const dx=actor.x-other.x,dz=actor.z-other.z;
+        const distance=Math.hypot(dx,dz);
+        if(distance>0 && distance<2.3) {
+            const force=(2.3-distance)*.55/distance;
+            x+=dx*force;
+            z+=dz*force;
+        }
+    }
+    const norm=Math.max(1,Math.hypot(x,z)), ox=actor.x, oz=actor.z;
+    moveEntity(actor,x/norm*speed*dt,z/norm*speed*dt,.72);
+    actor.stride+=Math.hypot(actor.x-ox,actor.z-oz)*2.7;
+    if(Math.hypot(x,z)>.05) actor.yaw=Math.atan2(x,-z);
+}
+
+function updateFrontUnit(actor,dt) {
+    if(actor.hp<=0) return;
+    actor.age+=dt;
+    actor.hitFlash=Math.max(0,actor.hitFlash-dt);
+    actor.shotFlash=Math.max(0,actor.shotFlash-dt);
+    actor.attack=Math.max(0,actor.attack-dt);
+    actor.stun=Math.max(0,actor.stun-dt);
+    if(actor.stun>0) return;
+    actor.recheck-=dt;
+    if(actor.recheck<=0) {
+        actor.recheck=.29+(actor.index%4)*.039;
+        const targets=actor.team==='blue'?enemies:[...allies,player];
+        actor.target=nearestVisible(actor,targets,47);
+    }
+    const target=actor.target;
+    const zone=front.zones[actor.index%front.zones.length];
+    const around=(actor.index%4)*Math.PI/2+(actor.team==='red'?.55:0);
+    const goal={x:zone.x+Math.sin(around)*6.8,z:zone.z+Math.cos(around)*6.8};
+    if(Math.hypot(goal.x-actor.x,goal.z-actor.z)>1.45) {
+        squadMove(actor,goal,target?.hp>0?actor.speed*.63:actor.speed,dt,actor.team==='blue'?allies:enemies);
+    }
+    if(target?.hp>0 && squadSight(actor,target,48)) {
+        actor.yaw=Math.atan2(target.x-actor.x,actor.z-target.z);
+        if(!actor.attack) {
+            actor.attack=.74+Math.random()*.50;
+            simpleReport(actor,target,teams[actor.team].accent,10+actor.index%6);
+        }
+    }
+}
+
+function updateCapture(zone,dt) {
+    const inside=actor=>actor.hp>0 && Math.hypot(actor.x-zone.x,actor.z-zone.z)<zone.radius;
+    const blue=allies.filter(inside).length+Number(inside(player));
+    const red=enemies.filter(inside).length;
+    zone.contested=blue>0 && red>0;
+    if(!blue&&!red || zone.contested) return;
+    const team=blue?'blue':'red', direction=blue?1:-1;
+    zone.capture=clamp(zone.capture+direction*dt*(.23+Math.min(4,Math.abs(blue-red))*.10),-1,1);
+    if(zone.capture*direction>=.999 && zone.owner!==team) {
+        zone.owner=team;
+        showToast(`${teams[team].name}控制 ${zone.id} · ${zone.name}`,teams[team].accent);
+        if(team==='blue') playSound('pickup');
+    } else if(zone.owner && (zone.owner==='blue' && zone.capture<=0 || zone.owner==='red' && zone.capture>=0)) {
+        zone.owner=null;
+    }
+}
+
+function tickFrontline(dt) {
+    state.time=Math.max(0,state.time-dt);
+    if(front.redeploy>0) {
+        front.redeploy=Math.max(0,front.redeploy-dt);
+        if(front.redeploy===0) {
+            const spawn=frontSpawn('blue',front.playerDowns);
+            resetPlayer(spawn.x,spawn.z,0);
+            gadgetCharges=1;
+            updateAmmoHud();
+            updateSpawnGrace(2.2);
+            showRound();
+            showToast('已重新部署');
+        }
+    }
+    for(const actor of [...allies,...enemies]) updateFrontUnit(actor,dt);
+    for(let index=front.queue.length-1;index>=0;index--) {
+        const queued=front.queue[index];
+        queued.left-=dt;
+        if(queued.left>0) continue;
+        const {team,index:unitIndex}=queued;
+        const spawn=frontSpawn(team,unitIndex);
+        (team==='blue'?allies:enemies).push(newFrontUnit(team,unitIndex,spawn.x,spawn.z));
+        front.queue.splice(index,1);
+    }
+    for(const zone of front.zones) updateCapture(zone,dt);
+    const advantage=front.zones.reduce((sum,zone)=>sum+(zone.owner==='blue'?1:zone.owner==='red'?-1:0),0);
+    if(advantage) {
+        const loser=advantage>0?'red':'blue';
+        front.tickets[loser]=Math.max(0,front.tickets[loser]-Math.abs(advantage)*.62*dt);
+    }
+    front.hudIn-=dt;
+    if(front.hudIn<=0) {
+        front.hudIn=.12;
+        showFrontHud(true);
+        refreshClock();
+    }
+    if(!state.time || !front.tickets.blue || !front.tickets.red) {
+        const score=front.tickets.blue-front.tickets.red;
+        finishMatch(score>0?'藍隊獲勝':score<0?'紅隊獲勝':'全面戰場平手');
+    }
+}
+
+function showFrontHud(show) {
+    for(const id of ['battle-blue','battle-red','battle-zones']) el(id).hidden=!show;
+    if(!show || !front) return;
+    el('blue-tickets').textContent=Math.ceil(front.tickets.blue);
+    el('red-tickets').textContent=Math.ceil(front.tickets.red);
+    for(const zone of front.zones) {
+        const item=el('zone-'+zone.id);
+        item.dataset.owner=zone.owner || 'none';
+        item.dataset.contested=String(zone.contested);
+        item.lastElementChild.style.inlineSize=(Math.abs(zone.capture)*100)+'%';
+        item.setAttribute('aria-label',`${zone.name} ${zone.contested?'爭奪中':zone.owner?teams[zone.owner].name:'未佔領'}`);
+    }
+    if(front.redeploy>0) roundMessage.lastElementChild.textContent=`${Math.ceil(front.redeploy)} 秒後返回戰場`;
+}
+
+function renderFrontZones() {
+    worldPolygon([[-146,.018,-13],[146,.018,-13],[146,.018,13],[-146,.018,13]],'#56848b7d');
+    for(const zone of front.zones) {
+        const color=zone.contested?'#ffde86':zone.owner?teams[zone.owner].accent:'#d7f3ec';
+        drawZoneRing(zone.x,zone.z,zone.radius,color,.050);
+        const point=projectPoint(zone.x,3.1,zone.z);
+        if(!point || point.z>175) continue;
+        const sight=squadSight({x:zone.x,z:zone.z,lift:1.25},player,177);
+        const size=clamp(19-point.z*.038,12,18);
+        ctx.save();
+        ctx.globalAlpha=sight?1:.48;
+        ctx.fillStyle='#132831eb';
+        ctx.beginPath();
+        ctx.arc(point.x,point.y,size*.75,0,Math.PI*2);
+        ctx.fill();
+        ctx.strokeStyle=color;
+        ctx.lineWidth=1.4;
+        ctx.stroke();
+        ctx.fillStyle=color;
+        ctx.textAlign='center';
+        ctx.textBaseline='middle';
+        ctx.font=`bold ${size}px system-ui`;
+        ctx.fillText(zone.id,point.x,point.y);
+        ctx.restore();
+    }
+}
+
+function drawZoneRing(x,z,radius,color,y=.05) {
+    for(let section=0;section<20;section++) {
+        const angle=section*Math.PI/10,next=angle+Math.PI/10*.75;
+        lineWorld({x:x+Math.cos(angle)*radius,y,z:z+Math.sin(angle)*radius},
+            {x:x+Math.cos(next)*radius,y,z:z+Math.sin(next)*radius},color,2);
+    }
+}
+
+const supportNames=['隼','鐵杉','燈塔','北星'];
+const supportOffsets=[[-4.35,-.55],[-1.45,.62],[1.45,-.55],[4.35,.62]];
+const supportIntroLength=6.7;
+let arrival=null;
+let calls=0;
+
+function supportLanding() {
+    const ahead=getCameraForward(player.yaw,0);
+    const candidates=[{x:player.x+ahead.x*16,z:player.z+ahead.z*16},{x:0,z:5}];
+    for(const radius of [11,18,25,34,49]) {
+        for(let i=0;i<12;i++) {
+            const angle=i*Math.PI/6;
+            candidates.push({x:player.x+Math.cos(angle)*radius,z:player.z+Math.sin(angle)*radius});
+        }
+    }
+    const safe=point=>Math.abs(point.x)<arenaBound-8 && Math.abs(point.z)<arenaBound-8 &&
+        !obstacles.some(box=>Math.abs(box.x-point.x)<box.w/2+6.4 && Math.abs(box.z-point.z)<box.d/2+5.5);
+    return candidates.find(safe) || candidates.find(point=>Math.abs(point.x)<arenaBound-5 &&
+        Math.abs(point.z)<arenaBound-5 && supportOffsets.every(([x,z])=>!obstructed(point.x+x,0,point.z+z,1.2))) ||
+        {x:player.x,z:player.z};
+}
+
+function beginSupport(completedWave) {
+    const {x,z}=supportLanding();
+    arrival={x,z,time:0,lastBeat:Infinity,caption:null,completedWave};
+    calls++;
+    state.phase='airdrop';
+    setScope(false);
+    resetInput();
+    showRound();
+    el('threat-status').hidden=true;
+    updateAirdropHud();
+    playSound('radio');
+}
+
+function finishSupport() {
+    if(!arrival || state.phase!=='airdrop') return;
+    const {x,z}=arrival;
+    allies.length=0;
+    supportOffsets.forEach(([dx,dz],index)=>{
+        const fallbackX=player.x+(index-1.5)*2.3;
+        const landing=obstructed(x+dx,0,z+dz,1) ? {x:fallbackX,z:player.z} : {x:x+dx,z:z+dz};
+        const member=newEnemy(landing.x,landing.z,150,7.7,'fbi');
+        member.index=index;
+        member.yaw=player.yaw;
+        member.attack=.2+index*.11;
+        member.recheck=.15+index*.06;
+        allies.push(member);
+    });
+    arrival=null;
+    state.phase='fight';
+    spawnWave();
+    updateAirdropHud();
+    updateSupportHud();
+    showToast(`FBI 四人小隊已到位 · 第 ${player.wave} 波`, '#80d9ff');
+    playSound('go');
+}
+
+function updateAirdropHud() {
+    const visible=inGame() && state.phase==='airdrop' && arrival!==null;
+    document.body.classList.toggle('airdrop-active',visible);
+    el('airdrop-hud').hidden=!visible;
+    if(!visible) return;
+    const {time,completedWave}=arrival;
+    const line=time<2.05?'空中支援抵達':time<4.8?'四名幹員下降中':'全員落地';
+    if(line!==arrival.caption) {
+        arrival.caption=line;
+        el('airdrop-stage').textContent=line;
+    }
+    el('airdrop-wave').textContent=`第 ${completedWave} 波已清除`;
+    el('airdrop-progress').style.transform=`scaleX(${Math.min(1,time/supportIntroLength)})`;
+}
+
+function tickSupportIntro(dt) {
+    if(!arrival) return;
+    arrival.time+=dt;
+    const beat=Math.floor(arrival.time*4.4);
+    if(beat!==arrival.lastBeat && arrival.time<6.05) {
+        arrival.lastBeat=beat;
+        playSound('rotor');
+    }
+    if(arrival.time>=supportIntroLength) finishSupport();
+    else updateAirdropHud();
+}
+
+function updateSupportHud() {
+    const show=state.mode==='survival' && allies.length>0;
+    el('support-hud').hidden=!show;
+    if(!show) return;
+    const living=allies.filter(member=>member.hp>0).length;
+    const count=`${living}/4`;
+    if(el('support-count').textContent!==count) el('support-count').textContent=count;
+    for(const ally of allies) {
+        const item=el('support-'+ally.index);
+        const text=`${supportNames[ally.index]} ${ally.hp>0?ally.hp+' HP':'陣亡'}`;
+        if(item.getAttribute('aria-label')!==text) {
+            item.setAttribute('aria-label',text);
+            item.title=text;
+            item.dataset.dead=String(ally.hp<=0);
+            item.dataset.hp=ally.hp>0?String(ally.hp):'陣亡';
+            item.lastElementChild.style.inlineSize=100*ally.hp/ally.maxHp+'%';
+        }
+    }
+}
+
+function updateFbi(ally,dt) {
+    if(ally.hp<=0) return;
+    ally.age+=dt;
+    ally.shotFlash=Math.max(0,ally.shotFlash-dt);
+    ally.hitFlash=Math.max(0,ally.hitFlash-dt);
+    ally.attack=Math.max(0,ally.attack-dt);
+    ally.recheck-=dt;
+    if(ally.recheck<=0) {
+        ally.recheck=.28+ally.index*.047;
+        ally.target=nearestVisible(ally,enemies,41);
+    }
+    const target=ally.target;
+    const distanceToPlayer=Math.hypot(player.x-ally.x,player.z-ally.z);
+    if(target?.hp>0 && squadSight(ally,target,43)) {
+        ally.yaw=Math.atan2(target.x-ally.x,ally.z-target.z);
+        if(!ally.attack) {
+            ally.attack=.56+Math.random()*.31;
+            simpleReport(ally,target,'#98e8ff',21+ally.index*2);
+        }
+    } else if(distanceToPlayer>18) {
+        const [x,z]=supportOffsets[ally.index];
+        squadMove(ally,{x:player.x+x*1.35,z:player.z+z*1.6},ally.speed,dt,allies);
+    }
+}
+
+function zombieVictim(enemy) {
+    if(state.mode!=='survival' || !allies.length) return player;
+    const active=allies.filter(unit=>unit.hp>0);
+    if(!active.length) return player;
+    let victim=player;
+    let nearest=Math.hypot(player.x-enemy.x,player.z-enemy.z)+1.7;
+    for(const ally of active) {
+        const distance=Math.hypot(ally.x-enemy.x,ally.z-enemy.z);
+        if(distance<nearest && distance<38 && (distance<4 || squadSight(enemy,ally,39))) {
+            victim=ally;
+            nearest=distance;
+        }
+    }
+    return victim;
+}
+
+function easeScene(fraction) {
+    const t=clamp(fraction,0,1);
+    return t*t*(3-2*t);
+}
+
+function airshipPose(drop) {
+    const t=drop.time;
+    const exit=easeScene((t-4.78)/2.1), enter=1-easeScene(t/2.15);
+    return {x:drop.x-42*enter+40*exit,y:11.2+5.3*enter+10.5*exit,z:drop.z-24*enter-30*exit,
+        yaw:.82-1.04*easeScene(t/2.25)-.39*exit};
+}
+
+let transportMesh;
+function drawSupportTransport(ship,t) {
+    if(!transportMesh) {
+        const main='#233c4d', dark='#132939', steel='#536779', light='#a0bac6';
+        transportMesh=[
+            cuboid(0,0,.35,4.5,2.05,6.9,main,0,0,steel),
+            cuboid(0,-.30,-.65,3.75,.91,7.2,dark),
+            cuboid(0,.19,-3.45,3.65,1.45,2.2,steel,.25,0,light),
+            cuboid(0,.35,-4.12,3.12,.92,.65,'#75bad3',.18,0,'#bddfeb'),
+            cuboid(0,.18,4.98,1.65,1.03,4.8,steel,.12),
+            cuboid(0,.87,7.32,.42,2.0,.93,dark,-.37,0,steel),
+            cuboid(0,.14,6.10,3.25,.20,1.51,main),
+            cuboid(0,1.32,.05,1.42,.73,2.5,steel),
+            cuboid(0,1.95,.05,.28,.95,.30,dark),
+            cuboid(0,2.41,.05,.83,.25,.67,steel)
+        ];
+        for(const side of [-1,1]) {
+            transportMesh.push(cuboid(side*2.40,.17,.15,.19,1.53,3.35,dark,0,0,steel),
+                cuboid(side*2.52,0,-2.31,.16,.25,1.05,'#7bdfff',0,0,light),
+                cuboid(side*1.65,-1.45,-.5,.22,.31,5.06,steel),
+                cuboid(side*1.65,-1.02,-1.62,.16,.73,.17,dark),
+                cuboid(side*1.65,-1.02,1.52,.16,.73,.17,dark));
+        }
+    }
+    const cos=Math.cos(ship.yaw),sin=Math.sin(ship.yaw);
+    const pose=(x,y,z)=>cameraPoint(ship.x+x*cos-z*sin,ship.y+y,ship.z+x*sin+z*cos);
+    drawMesh(transportMesh,pose,'#0a2637a0');
+    const angle=t*31, ca=Math.cos(angle),sa=Math.sin(angle);
+    const blades=[cuboid(0,0,0,14.2,.075,.44,'#617783'),cuboid(0,0,0,.46,.075,14.2,'#778c96')];
+    drawMesh(blades,(x,y,z)=>pose(x*ca-z*sa,y+2.52,x*sa+z*ca),'#26374482');
+    const lamp=projectPoint(ship.x,ship.y-.55,ship.z-2);
+    if(lamp) paintMuzzle(lamp,'#9eeeff',.34+.25*Math.sin(t*8)**2,8);
+}
+
+function drawSupportScene() {
+    const drop=arrival, t=drop.time, ship=airshipPose(drop);
+    const travel=easeScene(t/5.85);
+    const snapshot={x:player.x,y:player.y,z:player.z,yaw:player.yaw,pitch:player.pitch};
+    const pass=easeScene((t-.3)/2.15);
+    const cameraX=drop.x+17-15*pass, cameraZ=drop.z+28-10*pass;
+    const cameraY=5.4+1.4*Math.sin(Math.PI*travel);
+    const viewX=drop.x-17*(1-easeScene(t/2)), viewZ=drop.z-8*(1-easeScene(t/2));
+    const viewY=10.0-5.6*easeScene((t-2.6)/3.8);
+    player.x=cameraX; player.z=cameraZ; player.y=cameraY;
+    player.yaw=Math.atan2(viewX-cameraX,cameraZ-viewZ);
+    player.pitch=Math.atan2(viewY-cameraY,Math.hypot(viewX-cameraX,viewZ-cameraZ));
+    try {
+        drawScene(true);
+        drawZoneRing(drop.x,drop.z,6,'#92dcfb',.08);
+        if(t>1.15 && t<5.9) {
+            const haze=Math.min(1,(t-1.15)*2,(5.9-t)*2);
+            for(let index=0;index<28;index++) {
+                const angle=index*2.3999+t*(index%3+1)*.31;
+                const radius=3+(index%8)*.69+((t*1.7+index*.17)%1)*3;
+                const y=.15+(index%4)*.21;
+                const from={x:drop.x+Math.cos(angle)*radius,y,z:drop.z+Math.sin(angle)*radius};
+                const to={x:from.x+Math.cos(angle)*.45,y:y+.10,z:from.z+Math.sin(angle)*.45};
+                ctx.globalAlpha=haze*.38;
+                lineWorld(from,to,'#d7e7dc',1.1);
+            }
+            ctx.globalAlpha=1;
+        }
+        for(let i=0;i<supportOffsets.length;i++) {
+            const [x,z]=supportOffsets[i];
+            const phase=easeScene((t-2.05-i*.29)/1.53);
+            if(t<2.05+i*.29) continue;
+            const startX=ship.x+x*.59, startZ=ship.z+z;
+            const unit=newEnemy(startX+(drop.x+x-startX)*phase,startZ+(drop.z+z-startZ)*phase,150,0,'fbi');
+            unit.onRope=phase<.995;
+            unit.lift=Math.max(0,(ship.y-1.36)*(1-phase));
+            unit.yaw=Math.atan2(cameraX-unit.x,unit.z-cameraZ)+(i-1.5)*.22;
+            unit.stride=phase*Math.PI*3;
+            if(t<4.82) {
+                const top={x:ship.x+x*.59,z:ship.z+z,y:ship.y-.86};
+                lineWorld(top,{x:drop.x+x,y:0,z:drop.z+z},'#e4ddbbdc',1.5);
+            }
+            renderEnemy(unit);
+        }
+        const lamp=projectPoint(drop.x,.15,drop.z);
+        if(lamp && t>1.5 && t<5.5) {
+            const glow=ctx.createRadialGradient(lamp.x,lamp.y,2,lamp.x,lamp.y,clamp(camera.scale/lamp.z*7,12,125));
+            glow.addColorStop(0,'#ade4f22b');
+            glow.addColorStop(1,'#c0faff00');
+            ctx.fillStyle=glow;
+            ctx.fillRect(0,0,canvas.width,canvas.height);
+        }
+        drawSupportTransport(ship,t);
+    } finally {Object.assign(player,snapshot);}
+}
+
+const drills={
+    fixed:{name:'固定靶',note:'四條固定靶線，適合校準瞄準。'},
+    strafe:{name:'移動靶',note:'四個目標會橫向移動，練習跟槍。'},
+    mixed:{name:'遠近混合',note:'近距離移動靶與遠距離固定靶。'}
+};
+const duelCaptureTime=2.65;
+let decisive=null;
+
+function updateTrainingHud() {
+    const panel=el('drill-stats');
+    panel.hidden=state.mode!=='training';
+    if(panel.hidden) return;
+    const accuracy=state.shots?Math.round(state.hits*100/state.shots):0;
+    const stats=`命中 ${accuracy}% · 爆頭 ${state.heads} · 連中 ${state.streak}`;
+    if(panel.textContent!==stats) panel.textContent=stats;
+}
+
+function tickPracticeTarget(target,dt) {
+    target.hitFlash=Math.max(0,target.hitFlash-dt);
+    if(!target.track) return;
+    const {x,z,range,speed}=target.track;
+    target.track.time+=dt;
+    const offset=Math.sin(target.track.time*speed)*range;
+    const step=x+offset-target.x;
+    target.x=x+offset;
+    target.z=z;
+    target.stride+=Math.abs(step)*2.7;
+    target.yaw=Math.atan2(player.x-target.x,target.z-player.z);
+}
+
+function findDecisivePoint() {
+    for(const [x,z] of [[0,0],[0,-5],[0,5],[-5,0],[5,0],[-7,-7],[7,7],[-7,7],[7,-7],[0,10],[0,-10],[-10,0],[10,0]]) {
+        if(!obstructed(x,0,z,3.65)) return {x,z,radius:3.5,blue:0,amber:0,contested:false};
+    }
+    const point=navPoints.find(point=>!obstructed(point.x,0,point.z,2.5));
+    return point?{x:point.x,z:point.z,radius:2.35,blue:0,amber:0,contested:false}:null;
+}
+
+function updateDecisiveHud() {
+    const panel=el('duel-decisive');
+    panel.hidden=!decisive || state.mode!=='duel' || state.phase!=='fight';
+    if(panel.hidden) return;
+    const label=decisive.contested?'爭奪中':decisive.blue>0?'你正在佔領':decisive.amber>0?'對手正在佔領':'進入決勝區';
+    if(panel.firstElementChild.textContent!==label) panel.firstElementChild.textContent=label;
+    panel.dataset.owner=decisive.contested?'contested':decisive.amber>0?'amber':'blue';
+    panel.lastElementChild.style.inlineSize=`${Math.min(1,Math.max(decisive.amber,decisive.blue)/duelCaptureTime)*100}%`;
+}
+
+function tickDuelTimer(dt) {
+    state.time=Math.max(0,state.time-dt);
+    const enemy=enemies[0];
+    if(!enemy) return;
+    if(decisive) {
+        const close=unit=>Math.hypot(unit.x-decisive.x,unit.z-decisive.z)<decisive.radius;
+        const blue=close(player) && player.y<EYE_HEIGHT+1.05;
+        const amber=close(enemy) && enemy.lift<1.05;
+        decisive.contested=blue && amber;
+        if(!decisive.contested) {
+            decisive.blue=Math.max(0,decisive.blue+(blue?dt:-dt*1.5));
+            decisive.amber=Math.max(0,decisive.amber+(amber?dt:-dt*1.5));
+        }
+        if(decisive.blue>=duelCaptureTime) finishRound('win','你佔領了決勝區');
+        else if(decisive.amber>=duelCaptureTime) finishRound('lose','對手佔領了決勝區');
+        updateDecisiveHud();
+        if(!fighting() || state.time>0) return;
+    } else {
+        if(state.time>0) return;
+        if(player.hp===enemy.hp) {
+            decisive=findDecisivePoint();
+            if(decisive) {
+                state.time=14;
+                mapRefresh=0;
+                updateDecisiveHud();
+                updateMatchHud();
+                showToast('決勝區開啟 · 單獨佔領約 3 秒獲勝','#ffe194');
+                playSound('go');
+                return;
+            }
+        }
+    }
+    if(player.hp===enemy.hp) finishRound('draw','時間到，雙方生命相同');
+    else finishRound(player.hp>enemy.hp?'win':'lose','時間到，剩餘生命較多的一方獲勝');
+}
+
+function renderDecisivePoint() {
+    if(!decisive || state.phase!=='fight') return;
+    const {x,z,radius}=decisive;
+    const color=decisive.contested?'#ffdc8a':'#a3ecff';
+    drawZoneRing(x,z,radius,color,.07);
+    const point=projectPoint(x,3.3,z);
+    if(!point || point.z>105) return;
+    const size=clamp(20-point.z*.13,10,17);
+    ctx.save();
+    ctx.font=`bold ${size}px system-ui`;
+    ctx.textAlign='center';
+    ctx.textBaseline='middle';
+    ctx.fillStyle='#162c40ea';
+    ctx.fillRect(point.x-size*2.36,point.y-size*.75,size*4.72,size*1.5);
+    ctx.fillStyle=color;
+    ctx.fillText('決勝區',point.x,point.y);
+    ctx.restore();
+}
+
+let damageDirection=null;
+let hitCaptionTime=0;
+
+function damageCue(attacker) {
+    damageTimer=.28;
+    if(!attacker || !Number.isFinite(attacker.x+attacker.z)) return;
+    const yaw=Math.atan2(attacker.x-player.x,player.z-attacker.z);
+    damageDirection={yaw,time:.82};
+}
+
+function hitCue(amount,head,down) {
+    const tag=el('hit-caption');
+    tag.textContent=down?`擊倒 · ${amount}`:head?`爆頭 · ${amount}`:`${amount}`;
+    tag.dataset.kind=down?'down':head?'head':'hit';
+    hitCaptionTime=down?.76:head?.65:.42;
+    hitTimer=down?.27:head?.24:.17;
+    el('hit-marker').style.color=down?'#ff9077':head?'#ffd080':'#eefff8';
+    playSound(down?'kill':head?'head':'hit');
+}
+
+function clearCombatCues() {
+    hitCaptionTime=0;
+    damageDirection=null;
+    el('hit-caption').style.opacity='0';
+    el('directional-damage').style.opacity='0';
+}
+
+function tickCombatCues(dt) {
+    const caption=el('hit-caption');
+    if(hitCaptionTime>0) {
+        hitCaptionTime=Math.max(0,hitCaptionTime-dt);
+        caption.style.opacity=String(Math.min(1,hitCaptionTime*5));
+    }
+    if(!damageDirection) return;
+    damageDirection.time-=dt;
+    const marker=el('directional-damage');
+    marker.style.opacity=String(clamp(damageDirection.time*1.8,0,1));
+    marker.style.transform=`rotate(${damageDirection.yaw-player.yaw}rad)`;
+    if(damageDirection.time<=0) damageDirection=null;
+}
+
+function hipFieldOfView() {
+    return typeof aimOptions==='undefined'?70:aimOptions.fov;
+}
+
+for(const [id,drill] of Object.entries(drills)) {
+    const button=buttonOption(drill.name,()=>{
+        state.drill=id;
+        updateMenuOptions();
+    });
+    button.dataset.drill=id;
+    el('drill-options').append(button);
+}
+el('airdrop-skip').addEventListener('click',finishSupport);
 updateMenuMode('survival');
 let previousTime=performance.now();
 function loop(now) {
-    const dt=clamp((now-previousTime)/1000,0,.18);
+    const elapsed=Math.max(0,(now-previousTime)/1000);
+    const dt=Math.min(.18,elapsed);
     previousTime=now;
     tickBriefing(now);
     if(inGame()) {
         tickVisuals(dt);
-        const steps=Math.max(1,Math.ceil(dt/.027));
-        for(let i=0;i<steps && inGame();i++) tickMatch(dt/steps);
+        tickArenaMap(dt);
+        if(state.mode!=='online' && state.phase!=='fight') tickMatch(Math.min(elapsed,1.0));
+        else {
+            const steps=Math.max(1,Math.ceil(dt/.027));
+            for(let i=0;i<steps && inGame();i++) tickMatch(dt/steps);
+        }
         repaint=true;
     }
     if(repaint) {
-        drawScene();
-        drawEffects();
-        drawGun();
+        if(inGame() && state.phase==='airdrop' && arrival) drawSupportScene();
+        else {
+            drawScene();
+            drawEffects();
+            drawGun();
+        }
         repaint=false;
     }
     requestAnimationFrame(loop);
