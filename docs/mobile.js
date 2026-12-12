@@ -84,11 +84,11 @@ joystick.addEventListener('pointerdown',event=>{
     if(moveTouch) return;
     const box=joystick.getBoundingClientRect();
     const anchored=aimOptions.stickMode==='fixed';
-    const pad=anchored?stickPad.getBoundingClientRect():null;
+    const pad=stickPad.getBoundingClientRect();
     const x=anchored?pad.left+pad.width/2:event.clientX;
     const y=anchored?pad.top+pad.height/2:event.clientY;
-    const radius=Math.min(43,box.width*.30);
-    if(anchored && Math.hypot(event.clientX-x,event.clientY-y)>Math.max(48,radius*1.40)) return;
+    const radius=pad.width*.50;
+    if(anchored && Math.hypot(event.clientX-x,event.clientY-y)>Math.max(40,radius*1.40)) return;
     if(!ownsTouch(joystick,event)) return;
     moveTouch={id:event.pointerId,x,y,r:radius};
     if(anchored) updateStick(event);
@@ -372,119 +372,210 @@ el('fov-range').addEventListener('input',event=>{
     persistAimOptions();
 });
 
-const editableControls=['btn-shoot','btn-scope','btn-reload','btn-dash','btn-jump','btn-left-fire','btn-interact'];
-const hudEditor=el('hud-editor'), hudField=el('hud-edit-field');
-const hudLayouts={portrait:{scale:100,opacity:100,buttons:{}},landscape:{scale:100,opacity:100,buttons:{}}};
+const controlOptions={
+    'btn-shoot':['開火','fire'],
+    'btn-scope':['瞄準','scope'],
+    'btn-reload':['換彈','reload'],
+    'btn-jump':['跳躍','jump'],
+    'btn-dash':['衝刺','dash'],
+    'btn-interact':['互動','climb'],
+    'btn-left-fire':['左手開火','fire'],
+    'auto-fire-btn':['自動開火','auto'],
+    'joystick-pad':['移動搖桿',null]
+};
+const editableControls=Object.keys(controlOptions);
+const hudEditor=el('hud-editor'), hudField=el('hud-edit-field'), hudKey=el('hud-key');
+const hudLayouts={portrait:{},landscape:{}};
 const previewControls=new Map();
 let hudDrag=null;
-try {
-    const saved=JSON.parse(localStorage.getItem('blockman_hud_layout_v1'));
-    for (const [key,layout] of Object.entries(hudLayouts)) {
-        const values=saved?.[key];
-        if (!values) continue;
-        layout.scale=clamp(Number(values.scale)||100,85,130);
-        layout.opacity=clamp(Number(values.opacity)||100,35,100);
-        for (const id of editableControls) {
-            const point=values.buttons?.[id];
-            if (Array.isArray(point) && point.length===2 && point.every(Number.isFinite)) {
-                layout.buttons[id]=point.map(n=>clamp(n,0,1));
-            }
+let selectedControl='btn-shoot';
+let resetSnapshot=null;
+const layoutKey='blockman_hud_layout_v2';
+const defaultStyle=()=>({scale:100,opacity:100,point:null});
+const layoutName=()=>innerWidth>innerHeight?'landscape':'portrait';
+const currentLayout=()=>hudLayouts[layoutName()];
+
+function loadLayouts() {
+    let saved=null,old=null;
+    try {
+        saved=JSON.parse(localStorage.getItem(layoutKey));
+        old=JSON.parse(localStorage.getItem('blockman_hud_layout_v1'));
+    } catch {}
+    for(const [name,layout] of Object.entries(hudLayouts)) {
+        for(const id of editableControls) {
+            // Previous versions applied one scale to the seven action buttons.
+            const prior=['auto-fire-btn','joystick-pad'].includes(id)?null:old?.[name];
+            const entry=saved?.[name]?.[id] || {scale:prior?.scale,opacity:prior?.opacity,point:prior?.buttons?.[id]};
+            const point=entry.point;
+            layout[id]={
+                scale:clamp(Number(entry.scale)||100,80,160),
+                opacity:clamp(Number(entry.opacity)||100,35,100),
+                point:Array.isArray(point) && point.length===2 && point.every(Number.isFinite)?
+                    point.map(n=>clamp(n,0,1)):null
+            };
         }
     }
-} catch {}
-
-function landscapeLayout() { return innerWidth>innerHeight; }
-function currentLayout() { return hudLayouts[landscapeLayout()?'landscape':'portrait']; }
-function saveLayout() {
-    try {localStorage.setItem('blockman_hud_layout_v1',JSON.stringify(hudLayouts));} catch {}
 }
-function applyControlLayout(button,point) {
-    button.classList.toggle('has-custom-position',Boolean(point));
-    if (!point) return;
-    button.style.setProperty('--control-x',point[0]*100+'%');
-    button.style.setProperty('--control-y',point[1]*100+'%');
+function saveLayout() {
+    try {localStorage.setItem(layoutKey,JSON.stringify(hudLayouts));}
+    catch {el('hud-help').textContent='瀏覽器無法儲存，本次遊戲仍可使用。';}
+}
+function applyControlLayout(node,settings) {
+    const {scale,opacity,point}=settings;
+    node.style.setProperty('--key-size',scale/100);
+    node.style.setProperty('--key-opacity',opacity/100);
+    if(point) {
+        node.style.setProperty('--pos-x',point[0]*100+'%');
+        node.style.setProperty('--pos-y',point[1]*100+'%');
+    } else {
+        node.style.removeProperty('--pos-x');
+        node.style.removeProperty('--pos-y');
+    }
+}
+function paintControl(id) {
+    const settings=currentLayout()[id];
+    const live=id==='joystick-pad'?joystick:el(id);
+    applyControlLayout(live,settings);
+    applyControlLayout(previewControls.get(id),settings);
+}
+function refreshEditorInfo() {
+    if(hudEditor.hidden) return;
+    const selected=previewControls.get(selectedControl);
+    const rect=selected.getBoundingClientRect();
+    const overlap=[...previewControls.values()].some(other=>{
+        if(other===selected || other.hidden) return false;
+        const box=other.getBoundingClientRect();
+        const distance=Math.hypot(rect.x+rect.width/2-box.x-box.width/2,rect.y+rect.height/2-box.y-box.height/2);
+        return distance<(rect.width+box.width)/2-1;
+    });
+    const help=el('hud-help');
+    help.classList.toggle('warning',overlap);
+    help.textContent=overlap?'按鍵重疊，請拖開或縮小':'點選圖示調整大小，拖曳可移動';
+}
+function reflectSliders() {
+    const entry=currentLayout()[selectedControl];
+    for(const key of ['scale','opacity']) {
+        const input=el('hud-'+key);
+        input.value=entry[key];
+        input.style.setProperty('--fill',(input.value-input.min)/(input.max-input.min)*100+'%');
+        el('hud-'+key+'-value').value=entry[key]+'%';
+    }
+}
+function selectControl(id) {
+    selectedControl=id;
+    hudKey.value=id;
+    for(const [key,node] of previewControls) node.setAttribute('aria-pressed',String(key===id));
+    reflectSliders();
+    refreshEditorInfo();
 }
 function refreshTouchLayout() {
-    const layout=currentLayout();
-    document.documentElement.style.setProperty('--hud-scale',String(layout.scale/100));
-    document.documentElement.style.setProperty('--hud-opacity',String(layout.opacity/100));
-    for (const id of editableControls) {
-        applyControlLayout(el(id),layout.buttons[id]);
-        const preview=previewControls.get(id);
-        if (preview) applyControlLayout(preview,layout.buttons[id]);
-    }
-    if (!hudEditor.hidden) {
-        el('hud-orientation').textContent=landscapeLayout()?'橫式配置':'直式配置';
-        el('hud-scale').value=layout.scale;
-        el('hud-opacity').value=layout.opacity;
-    }
+    for(const id of editableControls) paintControl(id);
+    if(hudEditor.hidden) return;
+    el('hud-orientation').textContent=layoutName()==='landscape'?'橫式':'直式';
+    selectControl(selectedControl);
 }
-for (const id of editableControls) {
+function clearUndo() {
+    resetSnapshot=null;
+    el('hud-reset').textContent='重設全部';
+}
+function endHudDrag(event) {
+    if(hudDrag?.pointer!==event.pointerId) return;
+    hudDrag=null;
+    saveLayout();
+}
+
+loadLayouts();
+if(mobile) {
+    const auto=el('auto-fire-btn');
+    auto.className='action-btn';
+    auto.style.removeProperty('margin-top');
+    el('mobile-controls').append(auto);
+}
+joystick.classList.add('stick-area');
+for(const id of editableControls) {
+    const [label,icon]=controlOptions[id];
+    if(mobile && icon && id!=='auto-fire-btn') showControl(el(id),icon,label);
     const button=document.createElement('button');
-    const action=el(id);
     button.type='button';
     button.className='action-btn';
     button.dataset.control=id;
-    button.textContent=id==='btn-left-fire'?'左射擊':id==='btn-interact'?'互動':action.textContent;
-    button.hidden=id==='btn-left-fire' && !aimOptions.leftFire;
+    if(icon) showControl(button,icon,label);
+    else button.setAttribute('aria-label',label);
+    const option=new Option(label,id);
+    hudKey.add(option);
     hudField.append(button);
     previewControls.set(id,button);
+    button.addEventListener('click',()=>selectControl(id));
     button.addEventListener('pointerdown',event=>{
-        if (event.button!==0 || hudDrag) return;
-        const rect=button.getBoundingClientRect();
+        if(event.button!==0 || hudDrag) return;
         event.preventDefault();
+        selectControl(id);
+        const rect=button.getBoundingClientRect();
         button.setPointerCapture(event.pointerId);
-        hudDrag={pointer:event.pointerId,id,dx:event.clientX-rect.left-rect.width/2,dy:event.clientY-rect.top-rect.height/2};
+        hudDrag={pointer:event.pointerId,id,x:event.clientX,y:event.clientY,cx:rect.x+rect.width/2,cy:rect.y+rect.height/2};
     });
     button.addEventListener('pointermove',event=>{
-        if (hudDrag?.pointer!==event.pointerId || hudDrag.id!==id) return;
-        const field=hudField.getBoundingClientRect(), rect=button.getBoundingClientRect();
-        const x=clamp((event.clientX-field.left-hudDrag.dx)/field.width,rect.width/2/field.width,1-rect.width/2/field.width);
-        const y=clamp((event.clientY-field.top-hudDrag.dy)/field.height,rect.height/2/field.height,1-rect.height/2/field.height);
-        currentLayout().buttons[id]=[x,y];
-        refreshTouchLayout();
+        if(hudDrag?.pointer!==event.pointerId || hudDrag.id!==id) return;
+        const dx=event.clientX-hudDrag.x,dy=event.clientY-hudDrag.y;
+        if(!hudDrag.moved && Math.hypot(dx,dy)<4) return;
+        hudDrag.moved=true;
+        const field=hudField.getBoundingClientRect();
+        currentLayout()[id].point=[clamp((hudDrag.cx+dx-field.x)/field.width,0,1),clamp((hudDrag.cy+dy-field.y)/field.height,0,1)];
+        clearUndo();
+        paintControl(id);
+        refreshEditorInfo();
     });
-    for (const type of ['pointerup','pointercancel','lostpointercapture']) button.addEventListener(type,event=>{
-        if (hudDrag?.pointer!==event.pointerId) return;
-        hudDrag=null;
-        saveLayout();
-    });
+    for(const type of ['pointerup','pointercancel','lostpointercapture']) button.addEventListener(type,endHudDrag);
 }
+hudKey.addEventListener('change',()=>selectControl(hudKey.value));
 el('hud-open').addEventListener('click',()=>{
     hudEditor.hidden=false;
+    aimDialog.inert=true;
     previewControls.get('btn-left-fire').hidden=!aimOptions.leftFire;
+    hudKey.querySelector('option[value="btn-left-fire"]').disabled=!aimOptions.leftFire;
+    if(!aimOptions.leftFire && selectedControl==='btn-left-fire') selectedControl='btn-shoot';
+    clearUndo();
     refreshTouchLayout();
     el('hud-close').focus({preventScroll:true});
 });
 el('hud-close').addEventListener('click',()=>{
+    saveLayout();
     hudEditor.hidden=true;
     hudDrag=null;
+    aimDialog.inert=false;
     el('hud-open').focus({preventScroll:true});
 });
-for (const [id,key] of [['hud-scale','scale'],['hud-opacity','opacity']]) {
-    el(id).addEventListener('input',event=>{
-        currentLayout()[key]=Number(event.target.value);
-        refreshTouchLayout();
+for(const key of ['scale','opacity']) {
+    el('hud-'+key).addEventListener('input',event=>{
+        currentLayout()[selectedControl][key]=Number(event.target.value);
+        clearUndo();
+        paintControl(selectedControl);
+        reflectSliders();
+        refreshEditorInfo();
         saveLayout();
     });
 }
+el('hud-reset-one').addEventListener('click',()=>{
+    currentLayout()[selectedControl]=defaultStyle();
+    clearUndo();
+    refreshTouchLayout();
+    saveLayout();
+});
 el('hud-reset').addEventListener('click',()=>{
-    Object.assign(currentLayout(),{scale:100,opacity:100,buttons:{}});
+    if(resetSnapshot) {
+        hudLayouts[layoutName()]=resetSnapshot;
+        clearUndo();
+    } else {
+        resetSnapshot=currentLayout();
+        hudLayouts[layoutName()]=Object.fromEntries(editableControls.map(id=>[id,defaultStyle()]));
+        el('hud-reset').textContent='復原重設';
+    }
     refreshTouchLayout();
     saveLayout();
 });
 addEventListener('resize',()=>{
     hudDrag=null;
+    clearUndo();
     refreshTouchLayout();
 });
 refreshTouchLayout();
-
-for (const id of ['hud-close','hud-reset']) {
-    const button=el(id);
-    button.addEventListener('touchend',event=>{
-        const touch=event.changedTouches[0];
-        if (!touch || document.elementFromPoint(touch.clientX,touch.clientY)!==button) return;
-        event.preventDefault();
-        button.click();
-    },{passive:false});
-}

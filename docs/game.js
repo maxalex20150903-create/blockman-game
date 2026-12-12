@@ -4,7 +4,41 @@ const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const canvas = el('game');
 const ctx = canvas.getContext('2d');
 const mobile = matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && matchMedia('(hover: none)').matches);
-el('pause-btn').textContent = mobile ? '暫停' : '暫停 · Esc';
+// Inline artwork stays available offline and never captures pointer events.
+const controlArt={
+    fire:'<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M15 1c.4 5-6 8.3-5.4 14.5-1.8-.8-3-2.4-3.3-4.1C-.2 21 6.4 30 16 30c9 0 15.4-9.2 9.6-18.9-.4 1.9-1.5 3.6-2.8 4.4C24.1 10.6 20.6 4.9 15 1Zm1.3 14.4c-.6 3.9-4.3 5.4-4.3 8.4a4.2 4.2 0 0 0 8.4 0c0-2.6-1.5-6.4-4.1-8.4Z"/>',
+    scope:'<circle cx="16" cy="16" r="10.8"/><path d="M16 1v8m0 14v8M1 16h8m14 0h8"/><circle cx="16" cy="16" r="1.8" fill="currentColor" stroke="none"/>',
+    reload:'<path stroke-width="3" d="M27 14A11.2 11.2 0 0 0 7 9l-2 3m0 0V5m0 7h7M5 18a11.2 11.2 0 0 0 20 5l2-3m0 0v7m0-7h-7"/>',
+    jump:'<circle cx="14" cy="6" r="3" fill="currentColor" stroke="none"/><path stroke-width="3.1" d="m5 16 5-5 8 .2 5-7m-8 8-1 7-4 5-6-1m10-4 7-2 4 6"/><path d="M17 29h12"/>',
+    dash:'<circle cx="22" cy="5" r="3" fill="currentColor" stroke="none"/><path stroke-width="3" d="m11 12 4-3 5 1 3 5 6-1m-9-4-6 9 6 3 1 7m-7-10-4 6-7 1"/><path d="M3 8h5m-7 8h8m-5 4h2"/>',
+    climb:'<path stroke-width="2.7" d="M8 3v26M24 3v26M8 7h16M8 14h16M8 21h16M8 28h16"/>',
+    drop:'<path stroke-width="3" d="M16 4v18m-7-7 7 7 7-7M5 28h22"/>',
+    mount:'<path d="M4 7v6h24V7M16 4v9m0 0L6 28m10-15 10 15m-10-15v12"/>',
+    unmount:'<path d="M6 6 26 26M6 26 26 6" stroke-width="3.5"/>',
+    auto:'<path d="M4 13a12 12 0 0 1 20-6l3 3V4m0 6h-6M28 19a12 12 0 0 1-20 6l-3-3v6m0-6h6"/><path fill="currentColor" stroke="none" d="m18 7-9 11h6l-1 7 9-11h-6Z"/>',
+    pause:'<path stroke-width="5" d="M11 7v18M21 7v18"/>',
+    sound:'<path d="M4 12h6l7-6v20l-7-6H4z" fill="currentColor"/><path d="M21 11a7 7 0 0 1 0 10m4-14a13 13 0 0 1 0 18"/>',
+    muted:'<path d="M3 12h6l7-6v20l-7-6H3z" fill="currentColor"/><path d="m21 12 8 8m-8 0 8-8"/>',
+    aid:'<rect x="4" y="8" width="24" height="20" rx="4"/><path d="M11 8V4h10v4M16 13v10m-5-5h10" stroke-width="3"/>',
+    guard:'<path d="M16 3 5 7v8c0 6 6 12 11 14 5-2 11-8 11-14V7L16 3Zm0 6v14"/>',
+    pulse:'<path d="M1 16h8l4-11 5 22 5-11h8M6 8a13 13 0 0 1 21 1M5 23a13 13 0 0 0 22 0"/>',
+    primary:'<path fill="currentColor" stroke="none" d="M1 13h7l3-3h9l3 3h8v3H19l3 6-5 1-3-6h-3l-2 6H5l2-7-6 3z"/><path d="M13 8h5"/>',
+    secondary:'<path fill="currentColor" stroke="none" d="M1 12h7l3-2h9v3h11v2H19l-2 3h-5l-3 5H5l2-7-6 3z"/><path d="M11 7h9m-5 0v5m5 4 4 6"/>',
+    sidearm:'<path fill="currentColor" stroke="none" d="m6 8 22 1v6h-9l-3 4h-4l-2 6H4l4-11-3-1z"/><path d="M14 14h5v4h-6"/>'
+};
+function showControl(button,icon,label,desktopText=label) {
+    button.setAttribute('aria-label',label);
+    if(!mobile && !button.dataset.control) {
+        if(button.textContent!==desktopText) button.textContent=desktopText;
+        return;
+    }
+    if(button.dataset.icon===icon) return;
+    button.dataset.icon=icon;
+    button.innerHTML=`<svg aria-hidden="true" focusable="false" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">${controlArt[icon]}</svg>`;
+}
+showControl(el('pause-btn'),'pause','暫停','暫停 · Esc');
+showControl(el('sound-btn'),'sound','音效開');
+showControl(el('auto-fire-btn'),'auto','自動開火關');
 document.body.classList.toggle('is-touch', mobile);
 
 let repaint = true;
@@ -128,7 +162,10 @@ function updateAmmoHud() {
     const weapon = currentWeapon();
     el('weapon-name').textContent = weapon.name;
     ammoEl.textContent = weapon.gadget ? `${gadgetCharges} 次` : reloadLeft > 0 ? '換彈中' : `${weapon.mag} / ${weapon.reserve}`;
-    el('btn-shoot').textContent=weapon.gadget ? '使用' : '射擊';
+    for(const id of ['btn-shoot','btn-left-fire']) {
+        const label=weapon.gadget ? '使用'+weapon.name : id==='btn-left-fire'?'左手開火':'開火';
+        showControl(el(id),weapon.gadget?weapon.id:'fire',label);
+    }
     el('reload-track').hidden = reloadLeft === 0;
 }
 
@@ -224,7 +261,8 @@ function toggleAutoFire(value = !autoFire) {
     const button = el('auto-fire-btn');
     button.classList.toggle('active', value);
     button.setAttribute('aria-pressed', String(value));
-    button.textContent = value ? '自動開火開' : '自動開火關';
+    showControl(button,'auto',value?'自動開火開':'自動開火關');
+    if(mobile && inGame()) showToast(value?'已開啟自動開火':'已關閉自動開火');
 }
 
 function reloadWeapon() {
@@ -1173,8 +1211,8 @@ function equipMatchKit(assigned=null) {
         const button=el(`w-${i}`);
         button.hidden=i>=options.length;
         if(!options[i]) continue;
-        button.textContent=`${i+1} ${options[i].short}`;
-        button.setAttribute('aria-label',`${i+1} ${options[i].name}`);
+        const icon=options[i].gadget ? options[i].id : ['primary','secondary','sidearm'][i];
+        showControl(button,icon,`${i+1} ${options[i].name}`,`${i+1} ${options[i].short}`);
     }
 }
 
@@ -1682,7 +1720,7 @@ function refreshInteraction() {
     }
     const label=contextLabel[action.kind];
     button.hidden=!mobile;
-    if (button.textContent!==label) button.textContent=label;
+    if(button.dataset.icon!==action.kind && mobile) showControl(button,action.kind,label);
     const hint=el('interaction-hint');
     hint.hidden=false;
     const text=mobile ? (action.kind==='unmount'?'狙擊槍已架穩':'') : `E · ${label}`;
@@ -2111,7 +2149,7 @@ el('pause-btn').addEventListener('click', pauseGame);
 el('sound-btn').addEventListener('click', () => {
     muted = !muted;
     if (!muted) unlockAudio();
-    el('sound-btn').textContent = muted ? '音效關' : '音效開';
+    showControl(el('sound-btn'),muted?'muted':'sound',muted?'音效關':'音效開');
     el('sound-btn').setAttribute('aria-pressed', String(muted));
 });
 el('auto-fire-btn').addEventListener('click', () => toggleAutoFire());

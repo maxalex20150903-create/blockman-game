@@ -137,7 +137,7 @@ h1{font-size:clamp(36px,7.4vw,94px);line-height:.99;letter-spacing:-.075em;margi
 <link rel="apple-touch-icon" href="./icon-192.png">
 <link rel="icon" href="./icon-192.png">
 <link rel="stylesheet" href="./online.css">
-<link rel="stylesheet" href="./mobile.css?v=12">
+<link rel="stylesheet" href="./mobile.css?v=13">
 <link rel="stylesheet" href="./command.css?v=10">
 </head>
 <body>
@@ -270,6 +270,7 @@ h1{font-size:clamp(36px,7.4vw,94px);line-height:.99;letter-spacing:-.075em;margi
           <details id="release-notes" class="release-notes">
             <summary><span>更新日誌</span></summary>
             <ol>
+              <li><strong>手機圖示按鍵</strong><p>在操作設定中點選「編輯手機按鍵」，點一下圖示就能單獨調整大小和透明度。橫式、直式配置分開儲存。</p></li>
               <li><strong>八人空降增援</strong><p>第 5 波開場由 FBI 支援，第 10 波起改派 GTI。每 5 波由 8 名滿血幹員接替，生命值和攻擊力都會提升。</p></li>
               <li><strong>指揮大廳</strong><p>可從大廳切換模式、預覽實際地圖並編輯配裝。手機上滑動大廳時也能看到出擊按鈕。</p></li>
               <li><strong>20 種殭屍與射擊後座</strong><p>加入三分鐘急襲和首領連戰。連發會累積後座，各把武器回正速度不同。</p></li>
@@ -302,6 +303,7 @@ h1{font-size:clamp(36px,7.4vw,94px);line-height:.99;letter-spacing:-.075em;margi
     <header><h2 id="aim-title">操作設定</h2><button id="aim-close" type="button">完成</button></header>
     <p>右側滑動轉向。也可長按射擊並拖曳瞄準。</p>
     <section class="layout-settings" aria-label="手機按鍵">
+      <button id="hud-open" type="button">編輯手機按鍵</button>
       <label for="shoot-mode">右側射擊鍵</label><select id="shoot-mode"><option value="hip">直接射擊</option><option value="ads">按住開鏡並射擊</option></select>
       <div class="aim-checks"><label><input type="checkbox" id="left-fire"> 左手射擊鍵</label><label><input type="checkbox" id="show-minimap"> PK 小地圖</label></div>
       <div class="layout-pickers">
@@ -309,7 +311,6 @@ h1{font-size:clamp(36px,7.4vw,94px);line-height:.99;letter-spacing:-.075em;margi
         <label for="scope-mode">瞄準鍵<select id="scope-mode"><option value="toggle">點一下切換</option><option value="hold">按住開鏡</option></select></label>
       </div>
       <label class="aim-range" for="fov-range">未開鏡視野 <output id="fov-value"></output><input id="fov-range" type="range" min="60" max="90" step="5"></label>
-      <button id="hud-open" type="button">編輯手機按鍵</button>
     </section>
     <label for="gyro-mode">陀螺儀模式</label>
     <select id="gyro-mode"><option value="off">關閉</option><option value="ads">開鏡時啟用</option><option value="always">全程啟用</option></select>
@@ -322,15 +323,21 @@ h1{font-size:clamp(36px,7.4vw,94px);line-height:.99;letter-spacing:-.075em;margi
     <p id="gyro-status" role="status">請在手機瀏覽器允許動作感應。</p>
   </section>
 </div>
-<div id="hud-editor" hidden aria-label="手機按鍵編輯">
-  <div id="hud-edit-field"></div>
+<div id="hud-editor" role="dialog" aria-modal="true" hidden aria-label="手機按鍵編輯">
+  <div id="hud-edit-field" aria-label="按鍵位置"><div class="hud-center" aria-hidden="true"></div></div>
   <section class="hud-editor-bar">
-    <div><strong>拖曳按鍵調整位置</strong><p id="hud-orientation"></p></div>
-    <label>大小 <input id="hud-scale" type="range" min="85" max="130" step="5" aria-label="按鍵大小"></label>
-    <label>透明度 <input id="hud-opacity" type="range" min="35" max="100" step="5" aria-label="按鍵透明度"></label>
-    <button id="hud-reset" type="button">恢復預設</button>
+    <select id="hud-key" aria-label="選擇要調整的按鍵"></select>
+    <label for="hud-scale">大小 <output id="hud-scale-value" for="hud-scale"></output>
+      <input id="hud-scale" type="range" min="80" max="160" step="5" aria-label="所選按鍵大小"></label>
+    <label for="hud-opacity">透明度 <output id="hud-opacity-value" for="hud-opacity"></output>
+      <input id="hud-opacity" type="range" min="35" max="100" step="5" aria-label="所選按鍵透明度"></label>
+    <button id="hud-reset-one" type="button">還原此鍵</button>
     <button id="hud-close" type="button">完成</button>
   </section>
+  <div class="hud-editor-foot">
+    <span id="hud-orientation"></span><span id="hud-help" role="status">點選圖示調整大小，拖曳可移動</span>
+    <button id="hud-reset" type="button">重設全部</button>
+  </div>
 </div>
 <div id="briefing" hidden>
   <section class="brief-card" aria-labelledby="brief-title">
@@ -405,8 +412,8 @@ h1{font-size:clamp(36px,7.4vw,94px);line-height:.99;letter-spacing:-.075em;margi
 
 <script src="./firebase-config.js" defer></script>
 <script src="./firebase-client.js" defer></script>
-<script src="./game.js?v=12" defer></script>
-<script src="./mobile.js?v=10" defer></script>
+<script src="./game.js?v=13" defer></script>
+<script src="./mobile.js?v=13" defer></script>
 <script src="./duel-rules.js?v=6" defer></script>
 <script src="./battle.js?v=9" defer></script>
 <script src="./lobby.js" defer></script>

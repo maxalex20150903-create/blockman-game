@@ -1,7 +1,7 @@
 'use strict';
-const cacheName='blockman-netplay-12-squad';
+const cacheName='blockman-netplay-13-touch';
 const files=[
-    './','./index.html','./online.css','./mobile.css?v=12','./command.css?v=10','./command-hero.webp','./mobile.js?v=10','./game.js?v=12','./duel-rules.js?v=6','./battle.js?v=9','./lobby.js','./pwa.js','./firebase-client.js','./firebase-config.js',
+    './','./index.html','./online.css','./mobile.css?v=13','./command.css?v=10','./command-hero.webp','./mobile.js?v=13','./game.js?v=13','./duel-rules.js?v=6','./battle.js?v=9','./lobby.js','./pwa.js','./firebase-client.js','./firebase-config.js',
     './firebase-sdk.js','./manifest.webmanifest','./icon-192.png','./icon-512.png','./icon-maskable.png'
 ];
 self.addEventListener('install',event=>{
