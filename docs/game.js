@@ -410,6 +410,7 @@ const difficulty = [
 const enemyClasses = {
     blueUnit:{name:'藍隊幹員',skin:'#a2b9bb',shirt:'#326c9f',armor:'#294350',accent:'#69dbff',weapon:'carbine'},
     redUnit:{name:'紅隊幹員',skin:'#beaca6',shirt:'#a45045',armor:'#4f383f',accent:'#ff8a7a',weapon:'rifle'},
+    gti:{name:'GTI 特勤幹員',skin:'#a3c5be',shirt:'#23645e',armor:'#112f36',accent:'#ffd17a',weapon:'carbine'},
     fbi:{name:'FBI 支援幹員',skin:'#96a9b4',shirt:'#244a71',armor:'#1b2c40',accent:'#9fe0ff',weapon:'heavy'},
     sprinter:{name:'疾行殭屍',skin:'#b8edd1',shirt:'#236d83',armor:'#143849',accent:'#7cffff',weapon:'knife',hp:43,speed:10.4,damage:11,gap:.64,aim:.24,scale:.90,bonus:25},
     brute:{name:'重甲殭屍',skin:'#ce9c60',shirt:'#6e5243',armor:'#423232',accent:'#ffbc73',weapon:'knife',hp:162,speed:4.4,damage:23,gap:1.2,aim:.55,scale:1.19,bonus:75},
@@ -442,10 +443,11 @@ for(const [id,[name,base,accent,hp,speed,traits]] of Object.entries(extraZombies
 }
 
 const supportInterval=5;
+const supportBrief='第 5 波開場派 8 名 FBI，第 10 波換 8 名 GTI，之後每 5 波升級。';
 const hordes={
-    endless:{name:'無盡圍城',note:`每清完 ${supportInterval} 波，FBI 四人小隊就會空降支援。`,brief:`守住屍潮。每清完 ${supportInterval} 波，FBI 四人小隊就會空降支援。`},
-    rush:{name:'三分鐘急襲',note:`撐滿 3 分鐘，每清完 ${supportInterval} 波可獲 FBI 支援。`,brief:`在屍潮中存活 3 分鐘。每清完 ${supportInterval} 波，FBI 小隊會空降支援。`},
-    bosses:{name:'首領連戰',note:'連打五波首領與護衛，擊敗最後一波即通關。',brief:'連闖五波首領。最後一波同時迎戰鐵衛和裂地首領。'}
+    endless:{name:'無盡圍城',note:supportBrief,brief:supportBrief},
+    rush:{name:'三分鐘急襲',note:supportBrief,brief:'撐滿 3 分鐘。第 5 波起每 5 波增援 8 人，第 10 波換 GTI。'},
+    bosses:{name:'首領連戰',note:'連闖五波首領。第 5 波開場有 8 名 FBI 支援。',brief:'第 5 波與 8 名 FBI 幹員一起迎戰鐵衛和裂地首領。'}
 };
 const regularZombies=['runner','sprinter','crawler','gunner','leaper','brute','charger','stalker','guard','sniper','bloater','nurse','regenerant','splitter','spitter','hunter','ravager'];
 const bossZombies=['titan','warden','juggernaut'];
@@ -1422,7 +1424,6 @@ function startMatch() {
     enemies.length = 0;
     allies.length=0;
     front=arrival=decisive=null;
-    calls=0;
     pickups.length = 0;
     selectWeapon(0, true);
     if (isDuel()) {
@@ -1965,7 +1966,12 @@ function tickMatch(dt) {
         tickFrontline(dt);
         return;
     }
-    if(state.mode==='survival') for(const ally of allies) updateFbi(ally,dt);
+    if(state.mode==='survival') {
+        for(const ally of allies) {
+            updateSupportAgent(ally,dt);
+            if(!fighting()) return;
+        }
+    }
 
     for (const enemy of enemies) {
         if(state.mode==='training') tickPracticeTarget(enemy,dt);
@@ -1987,7 +1993,7 @@ function tickMatch(dt) {
     } else {
         state.elapsed += dt;
         updateSupportHud();
-        el('threat-status').hidden=!enemies.some(enemy=>enemy.role==='sniper' && enemy.windup>0);
+        el('threat-status').hidden=!enemies.some(enemy=>enemy.role==='sniper' && enemy.windup>0 && enemy.victim===player);
         updatePickups(dt);
         if(state.horde==='rush') {
             state.time=Math.max(0,state.time-dt);
@@ -1995,7 +2001,6 @@ function tickMatch(dt) {
         }
         if (!enemies.length) {
             if(state.horde==='bosses' && player.wave>=5) return finishMatch('首領連戰通關');
-            const completed=player.wave;
             player.wave++;
             const healed = Math.min(20, player.maxHp - player.hp);
             player.hp += healed;
@@ -2003,8 +2008,8 @@ function tickMatch(dt) {
             gadgetCharges=1;
             updateVitals();
             updateAmmoHud();
-            if(completed%supportInterval===0) {
-                beginSupport(completed);
+            if(player.wave%supportInterval===0) {
+                beginSupport(player.wave);
                 updateMatchHud();
                 return;
             }
@@ -3425,6 +3430,19 @@ function canSeeFighter(enemy) {
     });
 }
 function showEnemy(enemy) {
+    // Keep the reticle clear when a helper crosses the player's view.
+    if(enemy.support) {
+        const center=cameraPoint(enemy.x,1.8,enemy.z);
+        if(center.z<1.4) return;
+        const crossing=Math.abs(center.x)<1.05+center.z*.045 && Math.abs(center.y)<2.1+center.z*.045;
+        if(crossing || center.z<3.4) {
+            ctx.save();
+            ctx.globalAlpha=crossing ? .036 : .12;
+            renderEnemy(enemy);
+            ctx.restore();
+            return;
+        }
+    }
     renderEnemy(enemy);
     if(!inGame()) return;
     const pose=enemyPose(enemy);
@@ -3438,7 +3456,7 @@ function showEnemy(enemy) {
         const muzzle=enemyOrigin(enemy);
         lineWorld(muzzle,{x:enemy.aimX,y:enemy.aimY,z:enemy.aimZ},'#f0a9ff7f',1.3);
     }
-    if(enemy.hitFlash===0 && enemy.hp===enemy.maxHp && !isDuel() && !enemy.team && enemy.role!=='fbi' && enemy.stun===0) return;
+    if(enemy.hitFlash===0 && enemy.hp===enemy.maxHp && !isDuel() && !enemy.team && !enemy.support && enemy.stun===0) return;
     const width=clamp(950/marker.z,25,65);
     ctx.fillStyle='#111f27e0';
     ctx.fillRect(marker.x-width/2-2,marker.y-2,width+4,8);
@@ -3496,7 +3514,8 @@ function drawEffects() {
     for (const trace of tracers) {
         ctx.globalAlpha = Math.min(1, trace.life * 8);
         if (trace.from) {
-            lineWorld(trace.from,trace,trace.color,2);
+            if(trace.helper) ctx.globalAlpha*=.58;
+            lineWorld(trace.from,trace,trace.color,trace.helper?1.25:2);
         } else {
             const point = projectPoint(trace.x,trace.y,trace.z);
             if (!point) continue;
@@ -3913,6 +3932,17 @@ function enemyMesh(enemy) {
             parts.push(cuboid(x,y,-.52,w,h,.035,'#dff5ff'));
         }
     }
+    if(enemy.role==='gti') {
+        parts.push(cuboid(0,3.34,.02,1.16,.26,1.05,armor,0,0,'#55ad97'),
+            cuboid(0,3.02,-.526,1.06,.31,.13,'#10232c',0,0,'#83f6de'),
+            cuboid(0,3.04,-.61,.87,.105,.055,accent),
+            cuboid(0,2.69,-.46,.74,.36,.22,armor),
+            cuboid(0,1.82,.69,.63,.18,.08,accent));
+        for(const side of [-1,1]) {
+            parts.push(cuboid(side*.84,2.22,0,.51,.32,.73,armor,0,0,accent),
+                cuboid(side*.145,1.86,-.46,.31,.091,.055,accent,0,side*.45));
+        }
+    }
     if(enemy.onRope) {
         parts.push(cuboid(.05,1.74,.66,.22,.27,.81,'#293e4e',.47,0,accent));
         return parts;
@@ -4166,10 +4196,11 @@ function squadDamage(target,damage,attacker=null) {
     if(target.hp>0) return;
     addSparks(target.x,1.5,target.z,enemyClasses[target.role].accent,4);
     if(isFrontline()) frontDown(target);
-    else if(target.role!=='fbi') {
+    else if(!target.support) {
         removeUnit(target,enemies);
         if(state.mode==='survival') {
             zombieDeath(target);
+            el('round-label').textContent=`剩餘 ${enemies.length} 隻`;
             if(bossZombies.includes(target.role)) updateBossHud();
         }
     }
@@ -4177,11 +4208,11 @@ function squadDamage(target,damage,attacker=null) {
 
 function simpleReport(actor,target,accent,damage) {
     const from={x:actor.x,y:actor.lift+1.94,z:actor.z};
-    const hit=target.hp>0 && Math.random()<.82;
+    const hit=target.hp>0 && Math.random()<(actor.support?.accuracy ?? .82);
     const dx=target.x-actor.x,dz=target.z-actor.z;
     const offset=hit?0:.5+Math.random()*1.1;
     actor.shotFlash=.095;
-    if(tracers.length<55) tracers.push({from,x:target.x+offset,y:heightOf(target)+offset*.4,z:target.z+offset*.7,color:accent,life:.115});
+    if(tracers.length<55) tracers.push({from,x:target.x+offset,y:heightOf(target)+offset*.4,z:target.z+offset*.7,color:accent,life:.115,helper:Boolean(actor.support)});
     if(hit) squadDamage(target,damage,actor);
 }
 
@@ -4343,61 +4374,85 @@ function drawZoneRing(x,z,radius,color,y=.05) {
     }
 }
 
-const supportNames=['隼','鐵杉','燈塔','北星'];
-const supportOffsets=[[-4.35,-.55],[-1.45,.62],[1.45,-.55],[4.35,.62]];
+const supportNames=['隼','鐵杉','燈塔','北星','雷鳴','青松','晨霧','夜鷹'];
+// Two staggered rows, shared by the cinematic and the actual landing.
+const supportOffsets=[[-6,-1.6],[-2.55,-1.6],[2.55,-1.6],[6,-1.6],
+                      [-3.85,1.6],[-.86,1.6],[.86,1.6],[3.85,1.6]];
 const supportIntroLength=6.7;
 let arrival=null;
-let calls=0;
 
-function supportLanding() {
-    const ahead=getCameraForward(player.yaw,0);
-    const candidates=[{x:player.x+ahead.x*16,z:player.z+ahead.z*16},{x:0,z:5}];
-    for(const radius of [11,18,25,34,49]) {
-        for(let i=0;i<12;i++) {
-            const angle=i*Math.PI/6;
-            candidates.push({x:player.x+Math.cos(angle)*radius,z:player.z+Math.sin(angle)*radius});
-        }
-    }
-    const safe=point=>Math.abs(point.x)<arenaBound-8 && Math.abs(point.z)<arenaBound-8 &&
-        !obstacles.some(box=>Math.abs(box.x-point.x)<box.w/2+6.4 && Math.abs(box.z-point.z)<box.d/2+5.5);
-    return candidates.find(safe) || candidates.find(point=>Math.abs(point.x)<arenaBound-5 &&
-        Math.abs(point.z)<arenaBound-5 && supportOffsets.every(([x,z])=>!obstructed(point.x+x,0,point.z+z,1.2))) ||
-        {x:player.x,z:player.z};
+function supportProfile(wave) {
+    const level=wave/supportInterval;
+    if(level===1) return {level,role:'fbi',title:'FBI 先遣隊',hp:240,speed:9.6,damage:30,range:44,gap:.68,accuracy:.86};
+    const boost=level-2;
+    return {level,role:'gti',title:'GTI 特勤隊',hp:320+boost*40,speed:10.6,
+        damage:38+boost*3,range:50,gap:.60,accuracy:.91};
 }
 
-function beginSupport(completedWave) {
+function supportLanding() {
+    const facing=player.yaw;
+    const candidates=[];
+    for(const radius of [9,14,20,27,36,49]) {
+        for(let i=0;i<16;i++) {
+            const angle=facing+(i%2?1:-1)*Math.ceil(i/2)*Math.PI/8;
+            const x=player.x+Math.sin(angle)*radius,z=player.z-Math.cos(angle)*radius;
+            if(Math.abs(x)>arenaBound-7.5 || Math.abs(z)>arenaBound-4) continue;
+            if(supportOffsets.every(([dx,dz])=>!obstructed(x+dx,0,z+dz,1))) {
+                const point={x,z};
+                if(walkable(point,player) && !obstructed(x,0,z,1)) return point;
+                candidates.push(point);
+            }
+        }
+        if(candidates.length && radius>=20) return candidates[0];
+    }
+    return candidates[0] || {x:player.x,z:player.z};
+}
+
+function beginSupport(wave) {
     const {x,z}=supportLanding();
-    arrival={x,z,time:0,lastBeat:Infinity,caption:null,completedWave};
-    calls++;
+    const squad=supportProfile(wave);
+    const landings=[];
+    for(const [dx,dz] of supportOffsets) {
+        let spot={x:x+dx,z:z+dz};
+        if(obstructed(spot.x,0,spot.z,.82) || Math.abs(spot.x)>arenaBound || Math.abs(spot.z)>arenaBound) {
+            spot=navPoints.filter(p=>landings.every(other=>Math.hypot(p.x-other.x,p.z-other.z)>1.65))
+                .sort((a,b)=>Math.hypot(a.x-x,a.z-z)-Math.hypot(b.x-x,b.z-z))[0] || player;
+        }
+        landings.push({x:spot.x,z:spot.z});
+    }
+    allies.length=0;
+    arrival={x,z,time:0,lastBeat:Infinity,caption:null,wave,squad,landings};
     state.phase='airdrop';
     setScope(false);
     resetInput();
     showRound();
     el('threat-status').hidden=true;
+    el('airdrop-hud').dataset.role=squad.role;
+    el('airdrop-title').textContent=squad.title;
+    el('airdrop-wave').textContent=`第 ${wave} 波開場 ‧ 增援 Lv.${squad.level}`;
     updateAirdropHud();
     playSound('radio');
 }
 
 function finishSupport() {
-    if(!arrival || state.phase!=='airdrop') return;
-    const {x,z}=arrival;
-    allies.length=0;
-    supportOffsets.forEach(([dx,dz],index)=>{
-        const fallbackX=player.x+(index-1.5)*2.3;
-        const landing=obstructed(x+dx,0,z+dz,1) ? {x:fallbackX,z:player.z} : {x:x+dx,z:z+dz};
-        const member=newEnemy(landing.x,landing.z,150,7.7,'fbi');
+    if(!arrival || state.phase!=='airdrop' || !inGame()) return;
+    const {squad,landings}=arrival;
+    landings.forEach(({x,z},index)=>{
+        const member=newEnemy(x,z,squad.hp,squad.speed,squad.role);
+        member.support=squad;
         member.index=index;
         member.yaw=player.yaw;
-        member.attack=.2+index*.11;
-        member.recheck=.15+index*.06;
+        member.attack=.12+index*.045;
+        member.recheck=index*.024;
         allies.push(member);
     });
     arrival=null;
     state.phase='fight';
+    el('support-hud').dataset.role=squad.role;
+    el('support-title').textContent=`${squad.role.toUpperCase()} ‧ Lv.${squad.level}`;
     spawnWave();
     updateAirdropHud();
-    updateSupportHud();
-    showToast(`FBI 四人小隊已到位 · 第 ${player.wave} 波`, '#80d9ff');
+    showToast(`第 ${player.wave} 波 · ${squad.role.toUpperCase()} ${allies.length} 人到位`,enemyClasses[squad.role].accent);
     playSound('go');
 }
 
@@ -4406,13 +4461,13 @@ function updateAirdropHud() {
     document.body.classList.toggle('airdrop-active',visible);
     el('airdrop-hud').hidden=!visible;
     if(!visible) return;
-    const {time,completedWave}=arrival;
-    const line=time<2.05?'空中支援抵達':time<4.8?'四名幹員下降中':'全員落地';
+    const {time,squad}=arrival;
+    const line=time<1.86?'空中支援抵達':time<2.8?'第一組 ‧ 4 名幹員下降中':
+        time<4.6?'第二組 ‧ 4 名幹員下降中':`8 名幹員就位 ‧ 每人 ${squad.hp} HP`;
     if(line!==arrival.caption) {
         arrival.caption=line;
         el('airdrop-stage').textContent=line;
     }
-    el('airdrop-wave').textContent=`第 ${completedWave} 波已清除`;
     el('airdrop-progress').style.transform=`scaleX(${Math.min(1,time/supportIntroLength)})`;
 }
 
@@ -4428,58 +4483,101 @@ function tickSupportIntro(dt) {
     else updateAirdropHud();
 }
 
+const supportCells=supportNames.map(name=>{
+    const slot=document.createElement('span');
+    slot.dataset.name=name;
+    slot.append(document.createElement('i'));
+    el('support-roster').append(slot);
+    return slot;
+});
+
 function updateSupportHud() {
     const show=state.mode==='survival' && allies.length>0;
     el('support-hud').hidden=!show;
     if(!show) return;
-    const living=allies.filter(member=>member.hp>0).length;
-    const count=`${living}/4`;
-    if(el('support-count').textContent!==count) el('support-count').textContent=count;
+    let living=0;
     for(const ally of allies) {
-        const item=el('support-'+ally.index);
-        const text=`${supportNames[ally.index]} ${ally.hp>0?ally.hp+' HP':'陣亡'}`;
-        if(item.getAttribute('aria-label')!==text) {
-            item.setAttribute('aria-label',text);
-            item.title=text;
-            item.dataset.dead=String(ally.hp<=0);
-            item.dataset.hp=ally.hp>0?String(ally.hp):'陣亡';
-            item.lastElementChild.style.inlineSize=100*ally.hp/ally.maxHp+'%';
-        }
+        if(ally.hp>0) living++;
+        const item=supportCells[ally.index];
+        const hp=ally.hp>0?String(ally.hp):'陣亡';
+        if(item.dataset.hp===hp && item.dataset.max===String(ally.maxHp)) continue;
+        const text=`${item.dataset.name} ${ally.hp>0?hp+' HP':'陣亡'}`;
+        item.setAttribute('aria-label',text);
+        item.title=text;
+        item.dataset.dead=String(ally.hp<=0);
+        item.dataset.hp=hp;
+        item.dataset.max=ally.maxHp;
+        item.lastElementChild.style.inlineSize=100*ally.hp/ally.maxHp+'%';
     }
+    const count=`${living}/${allies.length}`;
+    if(el('support-count').textContent!==count) el('support-count').textContent=count;
 }
 
-function updateFbi(ally,dt) {
+function supportTarget(ally) {
+    let chosen=null,best=Infinity;
+    for(const enemy of enemies) {
+        if(enemy.hp<=0) continue;
+        const distance=Math.hypot(ally.x-enemy.x,ally.z-enemy.z);
+        if(distance>ally.support.range) continue;
+        const nearPlayer=Math.hypot(player.x-enemy.x,player.z-enemy.z);
+        const emergency=nearPlayer<7 || (enemy.victim===player && enemy.windup>0);
+        const priority=emergency?32:enemyClasses[enemy.role].heal?9:bossZombies.includes(enemy.role)?6:0;
+        // Help a threatened player first. Spread the others across separate targets.
+        let score=distance*.56+nearPlayer*.44-priority;
+        for(const other of allies) {
+            if(other===ally || other.hp<=0 || other.target!==enemy) continue;
+            score+=emergency || bossZombies.includes(enemy.role)?3:12;
+        }
+        if(score<best && squadSight(ally,enemy,ally.support.range)) {
+            chosen=enemy;
+            best=score;
+        }
+    }
+    return chosen;
+}
+
+function supportPosition(ally) {
+    const angle=(ally.index+.5)*Math.PI/4;
+    for(const radius of [5.6,3.4]) {
+        const x=player.x+Math.sin(angle)*radius,z=player.z+Math.cos(angle)*radius;
+        if(Math.abs(x)<arenaBound && Math.abs(z)<arenaBound && !obstructed(x,0,z,.9)) return {x,z};
+    }
+    return {x:player.x,z:player.z};
+}
+
+function updateSupportAgent(ally,dt) {
     if(ally.hp<=0) return;
     ally.age+=dt;
     ally.shotFlash=Math.max(0,ally.shotFlash-dt);
     ally.hitFlash=Math.max(0,ally.hitFlash-dt);
     ally.attack=Math.max(0,ally.attack-dt);
     ally.recheck-=dt;
-    if(ally.recheck<=0) {
-        ally.recheck=.28+ally.index*.047;
-        ally.target=nearestVisible(ally,enemies,41);
+    if(ally.recheck<=0 || ally.target?.hp<=0) {
+        ally.recheck=.21+(ally.index%4)*.026;
+        ally.target=supportTarget(ally);
+        ally.goal=supportPosition(ally);
     }
-    const target=ally.target;
-    const distanceToPlayer=Math.hypot(player.x-ally.x,player.z-ally.z);
-    if(target?.hp>0 && squadSight(ally,target,43)) {
+    const {support,target,goal}=ally;
+    if(goal && Math.hypot(ally.x-goal.x,ally.z-goal.z)>1.15) {
+        const catchingUp=Math.hypot(ally.x-player.x,ally.z-player.z)>10;
+        const pace=catchingUp ? 1.3 : target?.hp>0 ? .76 : 1;
+        squadMove(ally,goal,ally.speed*pace,dt,allies);
+    }
+    if(target?.hp>0) {
         ally.yaw=Math.atan2(target.x-ally.x,ally.z-target.z);
-        if(!ally.attack) {
-            ally.attack=.56+Math.random()*.31;
-            simpleReport(ally,target,'#98e8ff',21+ally.index*2);
+        if(!ally.attack && squadSight(ally,target,support.range)) {
+            ally.attack=support.gap+Math.random()*.12;
+            simpleReport(ally,target,enemyClasses[ally.role].accent,support.damage);
         }
-    } else if(distanceToPlayer>18) {
-        const [x,z]=supportOffsets[ally.index];
-        squadMove(ally,{x:player.x+x*1.35,z:player.z+z*1.6},ally.speed,dt,allies);
     }
 }
 
 function zombieVictim(enemy) {
     if(state.mode!=='survival' || !allies.length) return player;
-    const active=allies.filter(unit=>unit.hp>0);
-    if(!active.length) return player;
     let victim=player;
     let nearest=Math.hypot(player.x-enemy.x,player.z-enemy.z)+1.7;
-    for(const ally of active) {
+    for(const ally of allies) {
+        if(ally.hp<=0) continue;
         const distance=Math.hypot(ally.x-enemy.x,ally.z-enemy.z);
         if(distance<nearest && distance<38 && (distance<4 || squadSight(enemy,ally,39))) {
             victim=ally;
@@ -4540,7 +4638,7 @@ function drawSupportScene() {
     const travel=easeScene(t/5.85);
     const snapshot={x:player.x,y:player.y,z:player.z,yaw:player.yaw,pitch:player.pitch};
     const pass=easeScene((t-.3)/2.15);
-    const cameraX=drop.x+17-15*pass, cameraZ=drop.z+28-10*pass;
+    const cameraX=drop.x+17*(1-pass), cameraZ=drop.z+28-10*pass;
     const cameraY=5.4+1.4*Math.sin(Math.PI*travel);
     const viewX=drop.x-17*(1-easeScene(t/2)), viewZ=drop.z-8*(1-easeScene(t/2));
     const viewY=10.0-5.6*easeScene((t-2.6)/3.8);
@@ -4549,7 +4647,7 @@ function drawSupportScene() {
     player.pitch=Math.atan2(viewY-cameraY,Math.hypot(viewX-cameraX,viewZ-cameraZ));
     try {
         drawScene(true);
-        drawZoneRing(drop.x,drop.z,6,'#92dcfb',.08);
+        drawZoneRing(drop.x,drop.z,6.8,enemyClasses[drop.squad.role].accent,.08);
         if(t>1.15 && t<5.9) {
             const haze=Math.min(1,(t-1.15)*2,(5.9-t)*2);
             for(let index=0;index<28;index++) {
@@ -4563,19 +4661,22 @@ function drawSupportScene() {
             }
             ctx.globalAlpha=1;
         }
-        for(let i=0;i<supportOffsets.length;i++) {
+        for(let i=0;i<drop.landings.length;i++) {
             const [x,z]=supportOffsets[i];
-            const phase=easeScene((t-2.05-i*.29)/1.53);
-            if(t<2.05+i*.29) continue;
-            const startX=ship.x+x*.59, startZ=ship.z+z;
-            const unit=newEnemy(startX+(drop.x+x-startX)*phase,startZ+(drop.z+z-startZ)*phase,150,0,'fbi');
+            const start=(i<4?1.86:2.8)+(i%4)*.095;
+            if(t<start) continue;
+            const phase=easeScene((t-start)/1.48);
+            const landing=drop.landings[i];
+            const startX=ship.x+x*.37, startZ=ship.z+z*.69;
+            const unit=newEnemy(startX+(landing.x-startX)*phase,startZ+(landing.z-startZ)*phase,
+                drop.squad.hp,0,drop.squad.role);
             unit.onRope=phase<.995;
             unit.lift=Math.max(0,(ship.y-1.36)*(1-phase));
-            unit.yaw=Math.atan2(cameraX-unit.x,unit.z-cameraZ)+(i-1.5)*.22;
+            unit.yaw=Math.atan2(cameraX-unit.x,unit.z-cameraZ)+Math.sign(x)*.12;
             unit.stride=phase*Math.PI*3;
             if(t<4.82) {
-                const top={x:ship.x+x*.59,z:ship.z+z,y:ship.y-.86};
-                lineWorld(top,{x:drop.x+x,y:0,z:drop.z+z},'#e4ddbbdc',1.5);
+                const top={x:startX,z:startZ,y:ship.y-.86};
+                lineWorld(top,{x:landing.x,y:0,z:landing.z},'#e4ddbbdc',1.5);
             }
             renderEnemy(unit);
         }

@@ -137,7 +137,7 @@ h1{font-size:clamp(36px,7.4vw,94px);line-height:.99;letter-spacing:-.075em;margi
 <link rel="apple-touch-icon" href="./icon-192.png">
 <link rel="icon" href="./icon-192.png">
 <link rel="stylesheet" href="./online.css">
-<link rel="stylesheet" href="./mobile.css?v=9">
+<link rel="stylesheet" href="./mobile.css?v=12">
 <link rel="stylesheet" href="./command.css?v=10">
 </head>
 <body>
@@ -181,13 +181,8 @@ h1{font-size:clamp(36px,7.4vw,94px);line-height:.99;letter-spacing:-.075em;margi
     <span id="zone-A">A<i></i></span><span id="zone-B">B<i></i></span><span id="zone-C">C<i></i></span>
   </div>
   <div id="support-hud" hidden>
-    <div class="support-header"><strong>FBI 支援</strong><span id="support-count">4/4</span></div>
-    <div class="support-roster">
-      <span id="support-0" data-name="隼"><i></i></span>
-      <span id="support-1" data-name="鐵杉"><i></i></span>
-      <span id="support-2" data-name="燈塔"><i></i></span>
-      <span id="support-3" data-name="北星"><i></i></span>
-    </div>
+    <div class="support-header"><strong id="support-title"></strong><span id="support-count"></span></div>
+    <div class="support-roster" id="support-roster" role="group" aria-label="幹員生命值"></div>
   </div>
   <div id="boss-hud" hidden><div class="stat-row"><span id="boss-name">巨型殭屍</span> <b id="boss-hp"></b></div><div class="track"><b id="boss-bar"></b></div></div>
   <canvas id="pk-minimap" width="116" height="116" aria-label="PK 地圖與設施" hidden></canvas>
@@ -212,7 +207,7 @@ h1{font-size:clamp(36px,7.4vw,94px);line-height:.99;letter-spacing:-.075em;margi
 <div id="airdrop-hud" hidden>
   <div class="airdrop-title">
     <p id="airdrop-wave"></p>
-    <strong>FBI 小隊</strong>
+    <strong id="airdrop-title"></strong>
     <span id="airdrop-stage">空中支援抵達</span>
     <div class="airdrop-track"><i id="airdrop-progress"></i></div>
   </div>
@@ -236,7 +231,7 @@ h1{font-size:clamp(36px,7.4vw,94px);line-height:.99;letter-spacing:-.075em;margi
               <div class="command-hero-art" aria-hidden="true"></div>
               <small id="menu-kicker">指揮大廳</small>
               <h1 id="menu-title">殭屍圍城</h1>
-              <p id="menu-description">每清完 5 波，FBI 四人小隊就會空降支援。</p>
+              <p id="menu-description">第 5 波開場派 8 名 FBI，第 10 波換 8 名 GTI，之後每 5 波升級。</p>
             </header>
             <div class="mode-buttons" id="mode-buttons" role="group" aria-label="遊戲模式">
               <button id="mode-survival" class="mode" type="button" aria-pressed="true"><i aria-hidden="true"></i><strong>殭屍圍城</strong><span>波次生存・首領</span></button>
@@ -275,10 +270,11 @@ h1{font-size:clamp(36px,7.4vw,94px);line-height:.99;letter-spacing:-.075em;margi
           <details id="release-notes" class="release-notes">
             <summary><span>更新日誌</span></summary>
             <ol>
+              <li><strong>八人空降增援</strong><p>第 5 波開場由 FBI 支援，第 10 波起改派 GTI。每 5 波由 8 名滿血幹員接替，生命值和攻擊力都會提升。</p></li>
               <li><strong>指揮大廳</strong><p>可從大廳切換模式、預覽實際地圖並編輯配裝。手機上滑動大廳時也能看到出擊按鈕。</p></li>
               <li><strong>20 種殭屍與射擊後座</strong><p>加入三分鐘急襲和首領連戰。連發會累積後座，各把武器回正速度不同。</p></li>
               <li><strong>手機操作與射擊訓練</strong><p>五境對決加入決勝區。靶場加入移動靶、遠近混合、命中率與連中統計。新增固定搖桿、按住開鏡與視野設定。</p></li>
-              <li><strong>全面戰場與空中支援</strong><p>斷潮河谷 12 對 12。無盡圍城和三分鐘急襲每清完 5 波可獲 FBI 四人支援。</p></li>
+              <li><strong>全面戰場</strong><p>斷潮河谷 12 對 12，爭奪三個據點。</p></li>
               <li><strong>立體 PK 與手機按鍵</strong><p>五張地圖重設，加入攀梯、彈跳板和架槍。更新槍模、射擊動畫與手機按鍵設定。</p></li>
               <li><strong>手機操作與殭屍圍城</strong><p>浮動搖桿、陀螺儀、射擊靶場、五把新槍與三種新殭屍。</p></li>
               <li><time datetime="2026-12-06">12/06</time><strong>首頁與電腦 PK 更新</strong><p>首頁加入更新日誌。電腦會貼牆切角、探頭射擊、側衝和換邊。修正門角卡住的情況，牆面會阻擋移動和子彈。</p></li>
@@ -409,7 +405,7 @@ h1{font-size:clamp(36px,7.4vw,94px);line-height:.99;letter-spacing:-.075em;margi
 
 <script src="./firebase-config.js" defer></script>
 <script src="./firebase-client.js" defer></script>
-<script src="./game.js?v=11" defer></script>
+<script src="./game.js?v=12" defer></script>
 <script src="./mobile.js?v=10" defer></script>
 <script src="./duel-rules.js?v=6" defer></script>
 <script src="./battle.js?v=9" defer></script>
