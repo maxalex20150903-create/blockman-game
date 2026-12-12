@@ -4423,8 +4423,8 @@ function supportProfile(wave) {
     const level=wave/supportInterval;
     if(level===1) return {level,role:'fbi',title:'FBI 先遣隊',hp:240,speed:9.6,damage:30,range:44,gap:.68,accuracy:.86};
     const boost=level-2;
-    return {level,role:'gti',title:'GTI 特勤隊',hp:320+boost*40,speed:10.6,
-        damage:38+boost*3,range:50,gap:.60,accuracy:.91};
+    return {level,role:'gti',title:'GTI 特勤隊',hp:380+boost*50,speed:10.6,
+        damage:44+boost*4,range:50,gap:.55,accuracy:.91};
 }
 
 function supportLanding() {
