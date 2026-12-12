@@ -441,9 +441,10 @@ for(const [id,[name,base,accent,hp,speed,traits]] of Object.entries(extraZombies
     enemyClasses[id]={...enemyClasses[base],name,accent,hp,speed,skin:accent,shirt:accent,armor:'#28303a',...traits};
 }
 
+const supportInterval=5;
 const hordes={
-    endless:{name:'無盡圍城',note:'一直打下去，每清完十波召喚 FBI 小隊。',brief:'守住一波又一波的屍潮。每清完十波，FBI 小隊會空降支援。'},
-    rush:{name:'三分鐘急襲',note:'在加快的圍城攻勢中撐滿 3 分鐘。',brief:'屍潮攻勢加快。倒數結束前，活下來就是勝利。'},
+    endless:{name:'無盡圍城',note:`每清完 ${supportInterval} 波，FBI 四人小隊就會空降支援。`,brief:`守住屍潮。每清完 ${supportInterval} 波，FBI 四人小隊就會空降支援。`},
+    rush:{name:'三分鐘急襲',note:`撐滿 3 分鐘，每清完 ${supportInterval} 波可獲 FBI 支援。`,brief:`在屍潮中存活 3 分鐘。每清完 ${supportInterval} 波，FBI 小隊會空降支援。`},
     bosses:{name:'首領連戰',note:'連打五波首領與護衛，擊敗最後一波即通關。',brief:'連闖五波首領。最後一波同時迎戰鐵衛和裂地首領。'}
 };
 const regularZombies=['runner','sprinter','crawler','gunner','leaper','brute','charger','stalker','guard','sniper','bloater','nurse','regenerant','splitter','spitter','hunter','ravager'];
@@ -2002,7 +2003,7 @@ function tickMatch(dt) {
             gadgetCharges=1;
             updateVitals();
             updateAmmoHud();
-            if(completed%10===0) {
+            if(completed%supportInterval===0) {
                 beginSupport(completed);
                 updateMatchHud();
                 return;
